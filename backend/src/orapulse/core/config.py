@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -23,6 +28,22 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
         extra="ignore",
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Keep dotenv configuration out of tests while preserving normal deployment precedence."""
+
+        del cls
+        if os.environ.get("ORAPULSE_TEST_ISOLATED") == "1":
+            return init_settings, env_settings
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
 
     environment: Literal["development", "test", "production"] = "development"
     database_url: SecretStr | None = None
@@ -98,8 +119,6 @@ class Settings(BaseSettings):
                 raise ValueError("ORAPULSE_DATABASE_URL is required in production")
             if self.target_encryption_key is None:
                 raise ValueError("ORAPULSE_TARGET_ENCRYPTION_KEY is required in production")
-            if self.bootstrap_admin_username is None or self.bootstrap_admin_password is None:
-                raise ValueError("Bootstrap administrator credentials are required in production")
             if not self.session_cookie_secure:
                 raise ValueError("ORAPULSE_SESSION_COOKIE_SECURE must be enabled in production")
 

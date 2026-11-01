@@ -20,11 +20,12 @@ dependencies = [
 [project.scripts]
 orapulse-api = "orapulse.cli:run_api"
 orapulse-collector = "orapulse.cli:run_collector"
+orapulse-seed-targets = "orapulse.local_seed:main"
 
 [dependency-groups]
 dev = [
     "httpx>=0.28",
-    "mypy>=1.15",
+    "ty>=0.0.95",
     "pytest>=8.3",
     "ruff>=0.11",
 ]
@@ -37,7 +38,7 @@ build-backend = "hatchling.build"
 packages = ["src/orapulse"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "src/orapulse/tests"]
 addopts = "--strict-config --strict-markers"
 
 [tool.ruff]
@@ -51,12 +52,6 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.ruff.format]
 quote-style = "double"
 
-[tool.mypy]
-python_version = "3.12"
-strict = true
-mypy_path = "src"
-files = ["src", "tests"]
-
-[[tool.mypy.overrides]]
-module = ["structlog.*"]
-ignore_missing_imports = true
+[tool.ty.environment]
+python-version = "3.12"
+root = ["src", "tests"]

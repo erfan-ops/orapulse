@@ -1,9 +1,13 @@
-import { Activity, ArrowUpRight, ChevronDown, Database, Shield, X } from 'lucide-react'
+import { Activity, ArrowUpRight, ChevronDown, Database, LogOut, Shield, X } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Link, NavLink, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { useAuth } from '../features/auth/AuthProvider'
+import { RequireRole } from '../features/auth/RequireRole'
 import { useApiLiveness, useApiReadiness } from '../features/overview/useHealth'
 import { OverviewPage } from '../pages/OverviewPage'
+import { SignInPage } from '../pages/SignInPage'
+import { TargetsPage } from '../features/targets/TargetsPage'
 
 function HealthDot() {
   const liveness = useApiLiveness()
@@ -25,9 +29,38 @@ function HealthDot() {
   return <span className={`sidebar-health sidebar-health--${status}`}><span className="status-indicator" />{title}</span>
 }
 
-function App() {
+function SessionCheck() {
+  return <main className="auth-page"><div className="auth-card" role="status">Checking your OraPulse session…</div></main>
+}
+
+function SignOutButton({ compact = false }: { compact?: boolean }) {
+  const auth = useAuth()
+  const navigate = useNavigate()
+  const [error, setError] = useState<string | null>(null)
+
+  async function signOut() {
+    setError(null)
+    try {
+      await auth.logout()
+      navigate('/sign-in', { replace: true })
+    } catch {
+      setError('Could not sign out. Refresh the session and try again.')
+    }
+  }
+
+  return <>
+    <button className={compact ? 'icon-button' : 'secondary-button'} type="button" onClick={() => void signOut()} aria-label={compact ? 'Sign out' : undefined} title={compact ? 'Sign out' : undefined}>
+      <LogOut size={15} />{compact ? null : 'Sign out'}
+    </button>
+    {error && <span className="signout-error" role="alert">{error}</span>}
+  </>
+}
+
+function Shell() {
   const [menuOpen, setMenuOpen] = useState(false)
   const queryClient = useQueryClient()
+  const auth = useAuth()
+  const navigate = useNavigate()
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['health'] })
   }, [queryClient])
@@ -55,18 +88,18 @@ function App() {
             <NavLink to="/" end className={({ isActive }) => `nav-item ${isActive ? 'nav-item--active' : ''}`} onClick={() => setMenuOpen(false)}>
               <Activity size={17} /><span>Overview</span><span className="nav-item__key">01</span>
             </NavLink>
-            <span className="nav-item nav-item--disabled" title="Target registry is planned for foundation phase 2" aria-disabled="true">
-              <Database size={17} /><span>Databases</span><span className="nav-item__later">02</span>
-            </span>
-            <span className="nav-item nav-item--disabled" title="Authentication and access controls are planned for the security phase" aria-disabled="true">
-              <Shield size={17} /><span>Access control</span><span className="nav-item__later">02</span>
+            {auth.user?.role === 'admin' && <NavLink to="/databases" className={({ isActive }) => `nav-item ${isActive ? 'nav-item--active' : ''}`} onClick={() => setMenuOpen(false)}>
+              <Database size={17} /><span>Databases</span><span className="nav-item__key">02</span>
+            </NavLink>}
+            <span className="nav-item nav-item--disabled" title="User management is not implemented yet" aria-disabled="true">
+              <Shield size={17} /><span>Access control</span><span className="nav-item__later">Later</span>
             </span>
           </nav>
         </div>
 
         <div className="sidebar__bottom">
           <div className="sidebar__connection"><span className="sidebar__connection-icon"><Activity size={16} /></span><div className="sidebar__connection-copy"><strong>Live status</strong><HealthDot /></div><span className="pulse-ring" aria-hidden="true" /></div>
-          <div className="sidebar__footer"><span>FOUNDATION PREVIEW</span><span className="sidebar__version">v0.1</span></div>
+          <div className="sidebar__footer"><span>SECURE WORKSPACE</span><span className="sidebar__version">v0.2</span></div>
         </div>
       </aside>
 
@@ -74,20 +107,30 @@ function App() {
 
       <main className="main-column">
         <header className="topbar">
-          <div className="topbar__breadcrumbs"><button className="icon-button topbar__menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><span className="hamburger"><i /><i /><i /></span></button><span className="breadcrumb-muted">OraPulse</span><span className="breadcrumb-separator">/</span><span className="breadcrumb-current">Overview</span></div>
-          <div className="topbar__right"><span className="connection-summary"><span className="status-indicator status-indicator--muted" /> REGISTRY NOT CONFIGURED</span><button className="avatar-button" title="Authentication is not implemented yet" aria-label="User authentication is not yet available">OP</button></div>
+          <div className="topbar__breadcrumbs"><button className="icon-button topbar__menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><span className="hamburger"><i /><i /><i /></span></button><span className="breadcrumb-muted">OraPulse</span><span className="breadcrumb-separator">/</span><span className="breadcrumb-current">Monitoring</span></div>
+          <div className="topbar__right">
+            {auth.user ? <><span className="connection-summary"><span className="status-indicator status-indicator--muted" /> {auth.user.username} · {auth.user.role}</span><SignOutButton compact /></> : <button className="secondary-button" type="button" onClick={() => navigate('/sign-in')}>Sign in</button>}
+          </div>
         </header>
 
         <div className="page-container">
           <Routes>
-            <Route path="/" element={<OverviewPage onRefresh={refresh} />} />
+            <Route path="/sign-in" element={auth.loading ? <SessionCheck /> : auth.user ? <NavigateHome /> : <SignInPage />} />
+            <Route path="/" element={auth.loading ? <SessionCheck /> : auth.user ? <OverviewPage onRefresh={refresh} /> : <Navigate to="/sign-in" replace />} />
+            <Route path="/databases" element={<RequireRole role="admin"><TargetsPage /></RequireRole>} />
             <Route path="*" element={<div className="not-found"><h1>Page not found.</h1><Link to="/">Back to overview <ArrowUpRight size={15} /></Link></div>} />
           </Routes>
-          <footer className="page-footer"><span>ORAPULSE · ORACLE OBSERVABILITY</span><span>Data is shown only after it has been collected and stored.</span></footer>
+          <footer className="page-footer"><span>ORAPULSE · ORACLE OBSERVABILITY</span><span>Targets are tested read-only; collection is not implemented.</span></footer>
         </div>
       </main>
     </div>
   )
 }
 
-export default App
+function NavigateHome() {
+  return <Navigate to="/" replace />
+}
+
+export default function App() {
+  return <Shell />
+}

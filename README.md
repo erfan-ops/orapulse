@@ -1,6 +1,6 @@
 # OraPulse
 
-OraPulse is a planned Oracle database monitoring console. The repository is being built in verified phases; see the [implementation plan](docs/implementation-plan.md), [architecture decisions](docs/architecture-decisions.md), and [AI maintainer guide](ai-docs/README.md).
+OraPulse is an Oracle database monitoring console under phased development. See the [implementation plan](docs/implementation-plan.md), [architecture decisions](docs/architecture-decisions.md), and [AI maintainer guide](ai-docs/README.md) for the implemented scope and remaining work.
 
 ## Local development (Windows PowerShell)
 
@@ -26,7 +26,7 @@ npm ci
 npm run dev
 ```
 
-The separate `orapulse-collector` command is intentionally an unimplemented skeleton in the foundation phase and exits with an explanatory error; it must not be treated as collecting metrics yet. Migration instructions will be added when the first Alembic migration is implemented.
+The separate `orapulse-collector` command is intentionally an unimplemented skeleton and exits with an explanatory error; it must not be treated as collecting metrics yet. The first Oracle 19c-compatible Alembic migration is present. For a new environment, review the migration and [Oracle setup guidance](docs/oracle-privileges.md) before running it. The operator reports that this migration has already been applied to their central schema; do not rerun it solely to verify status. No live schema/connectivity verification was performed here.
 
 ## Checks
 
@@ -34,7 +34,7 @@ The separate `orapulse-collector` command is intentionally an unimplemented skel
 Set-Location backend
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy src tests
+uv run ty check src tests
 uv run pytest
 ```
 

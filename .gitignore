@@ -60,7 +60,8 @@ __pycache__/
 *.egg-info/
 build/
 .pytest_cache/
-.mypy_cache/
+# Type-checker cache directories
+.ty_cache/
 .ruff_cache/
 .pytype/
 .tox/
@@ -69,8 +70,6 @@ build/
 .ipynb_checkpoints/
 .cache/
 pip-wheel-metadata/
-.dmypy.json
-dmypy.json
 .coverage
 .coverage.*
 coverage.xml

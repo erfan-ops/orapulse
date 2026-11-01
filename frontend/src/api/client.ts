@@ -6,6 +6,49 @@ export interface HealthResponse {
   checks: Record<string, HealthCheck> | null
 }
 
+export type UserRole = 'admin' | 'viewer'
+
+export interface AuthenticatedUser {
+  authenticated: true
+  username: string
+  role: UserRole
+  csrf_token: string | null
+}
+
+export type AuthenticationMode = 'password' | 'sysdba'
+
+export interface Target {
+  id: string
+  display_name: string
+  host: string
+  port: number
+  service_name: string
+  username: string
+  authentication_mode: AuthenticationMode
+  enabled: boolean
+  has_credentials: boolean
+}
+
+export interface TargetInput {
+  display_name: string
+  host: string
+  port: number
+  service_name: string
+  username: string
+  password?: string
+  authentication_mode: AuthenticationMode
+  enabled: boolean
+}
+
+export interface TargetConnectionTest {
+  success: boolean
+  latency_ms: number | null
+  database_name: string | null
+  service_name: string | null
+  instance_name: string | null
+  error_category: string | null
+}
+
 const configuredBase = import.meta.env.VITE_API_BASE_URL
 const baseUrl = (configuredBase ?? 'http://127.0.0.1:8000').replace(/\/+$/, '')
 
@@ -55,6 +98,57 @@ function isHealthResponse(body: unknown): body is HealthResponse {
   )
 }
 
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  csrfToken?: string | null,
+): Promise<T> {
+  let response: Response
+  try {
+    const headers = new Headers(init.headers)
+    headers.set('Accept', 'application/json')
+    if (init.body !== undefined && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json')
+    }
+    if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
+    response = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers,
+      credentials: 'include',
+    })
+  } catch {
+    throw new ApiError('Cannot reach the OraPulse API.', 0)
+  }
+
+  if (response.status === 204) return undefined as T
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    throw new ApiError('The OraPulse API returned an invalid response.', response.status)
+  }
+  if (!response.ok) {
+    const rawDetail = typeof payload === 'object' && payload !== null && 'detail' in payload
+      ? (payload as { detail: unknown }).detail
+      : null
+    const detail = typeof rawDetail === 'string'
+      ? rawDetail
+      : Array.isArray(rawDetail)
+        ? rawDetail.map((issue) => {
+          if (typeof issue !== 'object' || issue === null) return 'Invalid value'
+          const field = 'loc' in issue && Array.isArray(issue.loc)
+            ? issue.loc.filter((part: unknown): part is string => typeof part === 'string').join('.')
+            : ''
+          if (/(password|token|secret|credential|key)/i.test(field)) return 'Invalid value'
+          if (!('msg' in issue)) return 'Invalid value'
+          return typeof issue.msg === 'string' ? issue.msg : 'Invalid value'
+        }).join('; ')
+        : 'The OraPulse API request failed.'
+    throw new ApiError(detail, response.status, response.headers.get('X-Request-ID') ?? undefined)
+  }
+  return payload as T
+}
+
 async function getHealth(path: '/health/live' | '/health/ready'): Promise<HealthResponse> {
   let response: Response
   try {
@@ -88,4 +182,29 @@ async function getHealth(path: '/health/live' | '/health/ready'): Promise<Health
 export const api = {
   getLiveness: (): Promise<HealthResponse> => getHealth('/health/live'),
   getReadiness: (): Promise<HealthResponse> => getHealth('/health/ready'),
+  getCurrentUser: (): Promise<AuthenticatedUser> => request('/api/v1/auth/me'),
+  login: (username: string, password: string): Promise<AuthenticatedUser> =>
+    request('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: (csrfToken: string): Promise<void> =>
+    request('/api/v1/auth/logout', { method: 'POST' }, csrfToken),
+  listTargets: (): Promise<Target[]> => request('/api/v1/databases'),
+  createTarget: (target: TargetInput, csrfToken: string): Promise<Target> =>
+    request('/api/v1/databases', {
+      method: 'POST',
+      body: JSON.stringify(target),
+    }, csrfToken),
+  updateTarget: (id: string, target: TargetInput, csrfToken: string): Promise<Target> =>
+    request(`/api/v1/databases/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(target),
+    }, csrfToken),
+  deleteTarget: (id: string, csrfToken: string): Promise<void> =>
+    request(`/api/v1/databases/${encodeURIComponent(id)}`, { method: 'DELETE' }, csrfToken),
+  testTarget: (id: string, csrfToken: string): Promise<TargetConnectionTest> =>
+    request(`/api/v1/databases/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }, csrfToken),
 }

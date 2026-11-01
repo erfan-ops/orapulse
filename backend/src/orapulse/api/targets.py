@@ -153,10 +153,10 @@ def remove_target(
 def test_target_connection(
     target_id: str,
     request: Request,
-    authenticated: _Admin,
+    authenticated: _AdminWrite,
     session: _DbSession,
 ) -> dict[str, object]:
-    """Execute only the manager's fixed read-only identity query."""
+    """Execute only the manager's fixed read-only identity query after CSRF proof."""
 
     del authenticated
     target = session.get(MonitoredTarget, target_id)

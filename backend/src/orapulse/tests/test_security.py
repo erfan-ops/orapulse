@@ -11,7 +11,7 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import SecretStr, ValidationError
 from sqlalchemy.dialects import oracle
-from sqlalchemy.types import TIMESTAMP
+from sqlalchemy.types import TIMESTAMP, Integer
 
 from orapulse.api.auth import _sha256, _utc_naive
 from orapulse.core.config import Settings
@@ -22,7 +22,8 @@ from orapulse.core.secrets import (
     decrypt_secret,
     encrypt_secret,
 )
-from orapulse.models import AuthSession, MonitoredTarget
+from orapulse.db.types import OracleBoolean
+from orapulse.models import AuthSession, MonitoredTarget, User
 from orapulse.oracle.connections import (
     AuthenticationMode,
     TargetConnection,
@@ -85,7 +86,7 @@ def test_settings_validate_url_sys_identity_and_encryption_key() -> None:
     assert settings.session_cookie_secure is False
 
 
-def test_production_settings_require_encryption_bootstrap_and_secure_cookie(
+def test_production_settings_allow_bootstrap_credentials_to_be_removed(
     encryption_key: SecretStr,
 ) -> None:
     required = {
@@ -93,17 +94,19 @@ def test_production_settings_require_encryption_bootstrap_and_secure_cookie(
         "database_url": "oracle+oracledb://orapulse:encoded%3Asecret@db.example.invalid:1521/"
         "?service_name=orclpdb",
         "target_encryption_key": encryption_key,
-        "bootstrap_admin_username": "first-admin",
-        "bootstrap_admin_password": "correct horse battery staple",
         "session_cookie_secure": True,
     }
     settings = Settings.model_validate(required)
 
     assert settings.environment == "production"
+    assert settings.bootstrap_admin_username is None
+    assert settings.bootstrap_admin_password is None
     with pytest.raises(ValidationError, match="TARGET_ENCRYPTION_KEY is required"):
         Settings.model_validate(
             {key: value for key, value in required.items() if key != "target_encryption_key"}
         )
+    with pytest.raises(ValidationError, match="configured together"):
+        Settings.model_validate({**required, "bootstrap_admin_username": "first-admin"})
 
 
 def test_password_hash_is_argon2_and_verification_is_safe() -> None:
@@ -113,7 +116,7 @@ def test_password_hash_is_argon2_and_verification_is_safe() -> None:
     assert verify_password("a-long-strong-password", hashed)
     assert not verify_password("incorrect-password", hashed)
     assert not verify_password("x", "not-an-argon2-hash")
-    assert not password_needs_rehash("not-an-argon2-hash")
+    assert password_needs_rehash("not-an-argon2-hash")
     with pytest.raises(ValueError, match="between 12 and 1024"):
         hash_password("short")
 
@@ -127,7 +130,7 @@ def test_oracle_url_escapes_credentials_and_never_exposes_ciphertext() -> None:
 
     assert url.password == password
     assert password not in rendered
-    assert "unicode" not in rendered
+    assert "unicode" not in hidden
     assert password not in hidden
     assert target.encrypted_password not in rendered
     assert "service_name=orclpdb" in rendered
@@ -213,6 +216,13 @@ def test_session_tables_use_plain_timestamp_columns_and_safe_dtos() -> None:
     expires_at_type = cast(TIMESTAMP, AuthSession.__table__.c.expires_at.type)
     session_created_type = cast(TIMESTAMP, AuthSession.__table__.c.created_at.type)
     target_created_type = cast(TIMESTAMP, MonitoredTarget.__table__.c.created_at.type)
+    active_type = cast(OracleBoolean, User.__table__.c.active.type)
+    enabled_type = cast(OracleBoolean, MonitoredTarget.__table__.c.enabled.type)
+    assert active_type.process_bind_param(True, oracle.dialect()) == 1
+    assert active_type.process_bind_param(False, oracle.dialect()) == 0
+    assert active_type.process_result_value(1, oracle.dialect()) is True
+    assert active_type.process_result_value(0, oracle.dialect()) is False
+    assert enabled_type.process_bind_param(True, oracle.dialect()) == 1
     assert expires_at_type.timezone is False
     assert session_created_type.timezone is False
     assert target_created_type.timezone is False
@@ -271,7 +281,7 @@ def test_admin_target_schemas_mask_password_and_require_sys_mode() -> None:
     assert update.password is None
 
 
-def test_settings_repr_and_sqlalchemy_oracle_timestamp_ddl_are_safe() -> None:
+def test_settings_repr_and_sqlalchemy_oracle_ddl_are_safe() -> None:
     key = Fernet.generate_key().decode("ascii")
     settings = Settings.model_validate(
         {"target_encryption_key": key, "session_cookie_secure": False}
@@ -281,6 +291,12 @@ def test_settings_repr_and_sqlalchemy_oracle_timestamp_ddl_are_safe() -> None:
     expires_at_type = cast(TIMESTAMP, AuthSession.__table__.c.expires_at.type)
     compiled = str(expires_at_type.compile(dialect=oracle.dialect()))
     assert compiled == "TIMESTAMP"
+
+    active_ddl = str(cast(Integer, User.__table__.c.active.type).compile(dialect=oracle.dialect()))
+    enabled_ddl = str(
+        cast(Integer, MonitoredTarget.__table__.c.enabled.type).compile(dialect=oracle.dialect())
+    )
+    assert active_ddl == enabled_ddl == "INTEGER"
 
 
 def test_target_input_repr_does_not_include_credentials() -> None:

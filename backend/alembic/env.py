@@ -46,8 +46,11 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        version_table="op_alembic_version",
         compare_type=True,
         compare_server_default=True,
+        render_as_batch=False,
+        output_buffer=config.output_buffer,
     )
     with context.begin_transaction():
         context.run_migrations()

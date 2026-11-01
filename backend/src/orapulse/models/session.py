@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import TIMESTAMP, ForeignKey, String, Uuid
+from sqlalchemy import TIMESTAMP, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from orapulse.db.base import Base
@@ -16,11 +16,9 @@ class AuthSession(Base):
 
     __tablename__ = "op_sessions"
 
-    id: Mapped[str] = mapped_column(
-        Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid4().hex)
     user_id: Mapped[str] = mapped_column(
-        Uuid(as_uuid=False), ForeignKey("op_users.id", ondelete="CASCADE"), nullable=False
+        String(32), ForeignKey("op_users.id", ondelete="CASCADE"), nullable=False
     )
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     csrf_hash: Mapped[str] = mapped_column(String(64), nullable=False)

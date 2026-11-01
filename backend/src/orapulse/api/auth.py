@@ -23,6 +23,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 _DUMMY_PASSWORD_HASH = hash_password("dummy-password-used-for-timing-only")
 
 SESSION_COOKIE_NAME = "orapulse_session"
+CSRF_COOKIE_NAME = "orapulse_csrf"
 SESSION_COOKIE_PATH = "/api/v1"
 _SESSION_BYTES = 32
 _CSRF_BYTES = 32
@@ -49,21 +50,21 @@ def bootstrap_admin(session: Session, settings: Settings) -> None:
 
     username = settings.bootstrap_admin_username
     password = settings.bootstrap_admin_password
-    if username is None or password is None:
-        return
     if session.scalar(select(User.id).limit(1)) is not None:
         return
-    existing = session.scalar(select(User).where(User.username == username))
-    if existing is None:
-        session.add(
-            User(
-                username=username,
-                password_hash=hash_password(password.get_secret_value()),
-                role=UserRole.ADMIN.value,
-                active=True,
-            )
+    if username is None or password is None:
+        raise RuntimeError(
+            "Initial administrator credentials are required while the user table is empty"
         )
-        session.flush()
+    session.add(
+        User(
+            username=username,
+            password_hash=hash_password(password.get_secret_value()),
+            role=UserRole.ADMIN.value,
+            active=True,
+        )
+    )
+    session.flush()
 
 
 def get_authenticated_session(
@@ -93,9 +94,9 @@ def get_authenticated_session(
 
 
 def _csrf_token_for_session(request: Request, session_id: str, csrf_hash: str) -> str:
-    """Reuse a session-bound CSRF token from this browser's HttpOnly cookie, if valid."""
+    """Reuse a session-bound CSRF token from this browser's CSRF cookie, if valid."""
 
-    supplied = request.cookies.get("orapulse_csrf")
+    supplied = request.cookies.get(CSRF_COOKIE_NAME)
     if supplied is not None and hmac.compare_digest(csrf_hash, _sha256(supplied)):
         return supplied
 
@@ -104,7 +105,9 @@ def _csrf_token_for_session(request: Request, session_id: str, csrf_hash: str) -
     try:
         auth_session = session.get(AuthSession, session_id)
         if auth_session is None:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required"
+            )
         auth_session.csrf_hash = _sha256(token)
         session.commit()
     finally:
@@ -137,7 +140,7 @@ def require_csrf(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Request origin rejected")
 
     supplied_header = request.headers.get("x-csrf-token")
-    supplied_cookie = request.cookies.get("orapulse_csrf")
+    supplied_cookie = request.cookies.get(CSRF_COOKIE_NAME)
     if supplied_header is None or supplied_cookie is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF token required")
     if not hmac.compare_digest(supplied_header, supplied_cookie):
@@ -170,7 +173,7 @@ def login(
 
     settings = _settings(request)
     user = session.scalar(
-        select(User).where(User.username == payload.username, User.active.is_(True))
+        select(User).where(User.username == payload.username, User.active == True)  # noqa: E712
     )
     password = payload.password.get_secret_value()
     if user is None:
@@ -211,7 +214,7 @@ def login(
         path=SESSION_COOKIE_PATH,
     )
     response.set_cookie(
-        "orapulse_csrf",
+        CSRF_COOKIE_NAME,
         csrf_token,
         httponly=False,
         secure=settings.session_cookie_secure,
@@ -227,13 +230,23 @@ def login(
 @router.get("/me", response_model=AuthenticatedUser)
 def current_user(
     request: Request,
+    response: Response,
     authenticated: Annotated[tuple[User, AuthSession], Depends(get_authenticated_session)],
 ) -> AuthenticatedUser:
     """Return the current principal and renew CSRF state after a browser reload."""
 
-    csrf_token = _csrf_token_for_session(
-        request, authenticated[1].id, authenticated[1].csrf_hash
-    )
+    csrf_token = _csrf_token_for_session(request, authenticated[1].id, authenticated[1].csrf_hash)
+    if request.cookies.get(CSRF_COOKIE_NAME) != csrf_token:
+        settings = _settings(request)
+        response.set_cookie(
+            CSRF_COOKIE_NAME,
+            csrf_token,
+            httponly=False,
+            secure=settings.session_cookie_secure,
+            samesite="strict",
+            max_age=settings.session_ttl_seconds,
+            path=SESSION_COOKIE_PATH,
+        )
     return AuthenticatedUser(
         username=authenticated[0].username,
         role=UserRole(authenticated[0].role),
@@ -254,7 +267,9 @@ def logout(
     response.delete_cookie(
         SESSION_COOKIE_NAME, path=SESSION_COOKIE_PATH, httponly=True, samesite="strict"
     )
-    response.delete_cookie("orapulse_csrf", path=SESSION_COOKIE_PATH, httponly=False, samesite="strict")
+    response.delete_cookie(
+        CSRF_COOKIE_NAME, path=SESSION_COOKIE_PATH, httponly=False, samesite="strict"
+    )
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 

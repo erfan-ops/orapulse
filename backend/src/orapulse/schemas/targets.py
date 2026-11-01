@@ -21,6 +21,7 @@ class TargetCreate(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: SecretStr = Field(repr=False)
     authentication_mode: AuthenticationMode = AuthenticationMode.PASSWORD
+    enabled: bool = True
 
     @field_validator("service_name")
     @classmethod

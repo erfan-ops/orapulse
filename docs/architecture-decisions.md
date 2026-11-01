@@ -72,7 +72,7 @@
 
 **Reason:** The console exposes topology, diagnostic SQL and stored connection metadata; access control must precede production use.
 
-**Consequences:** Test expiry, revocation, CSRF, authorization and secret-free DTOs. Require TLS for remote production deployments and strict CORS/request/page limits.
+**Consequences:** Bootstrap username/password are paired optional settings in all environments; startup inserts an Admin only when the user table is empty and fails closed in that case if values are absent. Remove them after initial setup. Test expiry, revocation, CSRF, authorization and secret-free DTOs. Require TLS for remote production deployments and strict CORS/request/page limits.
 
 ## ADR-010: Initial metrics/time-series storage in central Oracle
 
