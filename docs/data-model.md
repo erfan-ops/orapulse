@@ -4,7 +4,7 @@
 
 OraPulse-owned state is persisted in the central Oracle application schema through SQLAlchemy models and Alembic migrations. Monitored Oracle databases are read-only sources; the collector never creates objects or writes application records on a target. Persisted timestamps use plain `TIMESTAMP` / SQLAlchemy `TIMESTAMP(timezone=False)` and an explicit UTC-naive convention.
 
-Phase 2 introduced authentication/session and target-registry tables. Step 3 adds the collection schema in revision `0002_metric_collection`:
+Phase 2 introduced authentication/session and target-registry tables. Step 3 adds the collection schema in revision `0002_metric_collection`; Step 4 adds history and retention access-path indexes in `0003_history_retention`:
 
 | Table | Purpose and bounded data |
 |---|---|
@@ -18,7 +18,7 @@ Phase 2 introduced authentication/session and target-registry tables. Step 3 add
 | `op_target_capabilities` | Latest status, safe error category, and check time for each fixed collector capability. |
 | `op_database_identities` | Latest safe database/instance metadata, a restart-sensitive instance fingerprint, last-seen timestamp, and reserved host CPU summary columns. |
 
-Collection sample/run/schedule/capability/identity records reference registered targets; per-run observations reference their collection run. Migration indexes support target/group run lookup, target/metric/dimension/time sample lookup, run-to-sample joins, target/time diagnostic queries, blocker lookup, and next-attempt scheduling. Target deletion cascades to related collection records under the schema's foreign keys; treat it as a destructive removal of that target's stored samples as well as its registry entry.
+Collection sample/run/schedule/capability/identity records reference registered targets; per-run observations reference their collection run. Migration indexes support target/group run lookup, target/metric/time and target/metric/dimension/time history lookup, sampled-time retention batches, run-to-sample joins, target/time diagnostic queries, blocker lookup, and next-attempt scheduling. Target deletion cascades to related collection records under the schema's foreign keys; treat it as a destructive removal of that target's stored samples as well as its registry entry.
 
 ## Counter and time semantics
 
@@ -30,7 +30,7 @@ Collection sample/run/schedule/capability/identity records reference registered 
 
 ## Migration verification and operational status
 
-The collection migration is tested by generating Alembic upgrade SQL offline with the Oracle dialect and asserting the collection table set, key indexes, version, and plain timestamp/no-BOOLEAN constraints. This test does not connect to Oracle or prove that a deployed schema contains the revision. The operator previously reported reviewing and applying the Phase 2 security/registry migration (`0001_security_registry`); this session did not apply `0002_metric_collection` or query the live central schema. The deployed revision and privileges for the collection migration are therefore unverified here.
+The collection and history/retention migrations are tested by generating Alembic upgrade SQL offline with the Oracle dialect and asserting the table set, query/retention indexes, revision chain, and plain timestamp/no-BOOLEAN constraints. This test does not connect to Oracle or prove that a deployed schema contains either revision. The operator previously reported reviewing and applying the Phase 2 security/registry migration (`0001_security_registry`); this session did not apply `0002_metric_collection` or `0003_history_retention`, or query the live central schema. The deployed revision and privileges remain unverified here.
 
 To inspect the generated SQL from `backend` without connecting:
 
@@ -40,6 +40,8 @@ uv run alembic upgrade head --sql
 
 For any deployment, back up the central schema, review the exact SQL and privileges, and use only the dedicated `orapulse` schema identity when an authorized operator applies it. Never use SYS or issue grants automatically. See [Oracle connections and privileges](oracle-privileges.md).
 
-## Not yet implemented
+## History reads and retention
 
-Step 3 writes bounded observations centrally, but historical read repositories/services, metrics/history API routes, pagination/downsampling, retention policy and cleanup are Step 4 or later. Until those features land, there is no supported application API for querying these tables, and no automatic retention cleanup. Estimate storage and define an approved retention/backup policy before leaving collection enabled long term.
+Step 4 implements authenticated metric-history reads and an explicit Admin/CSRF-protected cleanup operation. `GET /api/v1/databases/{database_id}/metrics` returns catalog-approved metric series from the central schema. Queries require offset-aware timestamps, permit at most a 30-day inclusive window and 24 distinct metric keys, and return no more than 2,000 samples per page. A timestamp-plus-sample-ID cursor provides deterministic pagination. Positive-interval downsampling is applied only when all matching observations fit one page; if more observations remain, the API rejects the request rather than returning partial-range extrema. Retention is configured by `ORAPULSE_METRICS_RETENTION_DAYS` (default 90; 7–3,650 days) and `ORAPULSE_METRICS_RETENTION_BATCH_SIZE` (default 1,000; 1–5,000 rows per table and invocation).
+
+No cleanup runs automatically. An Admin can request one bounded pass with `DELETE /api/v1/databases/metrics/expired`; it removes expired rows from each sample table and deletes only old collection runs with no remaining sample rows. Repeat as needed to drain a backlog and review the per-table counts. This affects only the central OraPulse schema, never monitored targets. See [metrics and collection](metrics.md#history-api-and-retention) for paging and downsampling details. Alerts and dashboard integration remain future phases.

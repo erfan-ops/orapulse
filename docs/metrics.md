@@ -2,7 +2,7 @@
 
 ## Implemented scope
 
-Step 3 implements a standalone collector for a single Oracle instance per target. It executes fixed, read-only `SELECT` statements and persists collection runs, schedules, latest capability state and identity, scalar metric samples, and bounded session, tablespace, and top-SQL summaries in the central OraPulse schema. The collector is not started by FastAPI. Metric/history read APIs, retention cleanup, and production dashboard views are not implemented yet; they are later phase work. This is not a claim of live Oracle compatibility or connectivity: this environment ran offline tests only, and did not verify target privileges or query behavior against an Oracle database.
+Step 3 implements a standalone collector for a single Oracle instance per target. It executes fixed, read-only `SELECT` statements and persists collection runs, schedules, latest capability state and identity, scalar metric samples, and bounded session, tablespace, and top-SQL summaries in the central OraPulse schema. Step 4 adds an authenticated, bounded metric-history API and explicit batched retention cleanup; the collector is still not started by FastAPI, and cleanup is not automatic. Production dashboard views are not implemented yet. This is not a claim of live Oracle compatibility or connectivity: this environment ran offline tests only, and did not verify target privileges or query behavior against an Oracle database.
 
 The collector creates a central-store lease before scheduling so separate collector processes do not collect concurrently. It discovers enabled targets in a stable order, limits discovery to 64 targets, submits bounded concurrent work, and allows at most one active group per target in one process. Defaults and hard bounds are listed below. Each target connection is manager-controlled, uses a read-only transaction, has a bounded call timeout, and runs only the collector's fixed SQL; target DDL/DML, grants, session termination, and arbitrary SQL are not supported.
 
@@ -42,13 +42,21 @@ Each fixed query has its own capability result. Insufficient privileges, missing
 
 Timestamps are persisted as plain SQL `TIMESTAMP` / SQLAlchemy `TIMESTAMP(timezone=False)` and normalized to UTC-naive values. Counter baseline and scheduling logic use these UTC-normalized instants.
 
+## History API and retention
+
+`GET /api/v1/databases/{database_id}/metrics` reads only persisted scalar samples from the central schema. An authenticated Admin or Viewer may read a registered target; unauthenticated requests are rejected. The query uses repeated `keys` parameters from the fixed metric catalog, offset-aware ISO-8601 `from` and `to` timestamps, optional `interval` in seconds, and optional `limit` (default 2,000). The range is inclusive and cannot exceed 30 days; requests accept up to 24 distinct keys and a 2,000-row maximum page. Invalid keys, duplicate keys, naive timestamps, oversized ranges or bounds, and malformed cursor pairs return validation errors. Passwords, credentials, raw Oracle diagnostics, and target connection data are not returned.
+
+Pages are selected across all requested keys in descending `(sampled_at, sample_id)` order. When more rows remain, the response includes both `next_before` and `next_before_id`; supply both unchanged to fetch the next page. Points within each returned series are ordered ascending by UTC timestamp, encoded with `Z`. With `interval=0`, every row in the bounded page is returned. For a positive interval, buckets are fixed-width from the normalized `from` instant: each bucket retains its non-null minimum and maximum observations (or one latest non-null observation when they coincide), plus every null-valued sample so baseline/reset/unavailable gaps remain explicit. This does not interpolate gaps or fill outages with zeroes. Downsampling happens after page selection, preserves original values and units, and cannot emit more points than the page contained for that series. If downsampling is requested but more than one page of raw observations matches, the API returns `422` rather than downsampling only a partial range. Narrow the time range or raise `limit` up to 2,000 so the complete range fits one page; otherwise use `interval=0` with cursor pagination.
+
+Retention settings are `ORAPULSE_METRICS_RETENTION_DAYS` (default 90; allowed 7–3,650 days) and `ORAPULSE_METRICS_RETENTION_BATCH_SIZE` (default 1,000; allowed 1–5,000 rows per table per call). No scheduled cleanup runs automatically. An Admin-only, CSRF-protected `DELETE /api/v1/databases/metrics/expired` performs one bounded pass across metric, session, tablespace and top-SQL samples, then removes up to one batch of expired collection runs only when no child samples remain. The response gives counts per table and configured retention age. Operators may repeat the request until counts are zero if older backlog remains. This cleanup only modifies OraPulse-owned central storage; it never writes to monitored targets.
+
 ## Safety, licensing, and limitations
 
 - Target SQL is fixed in `backend/src/orapulse/oracle/metrics.py`; it is not constructed from request or target-provided SQL. The connection manager starts Oracle transactions in read-only mode.
 - The base collector does not query `DBA_HIST_*`, AWR, ASH, `V$ACTIVE_SESSION_HISTORY`, SQL text, or bind values, and does not rely on Diagnostic/Tuning Pack history.
 - Session and SQL summaries are bounded. SQL IDs and session metadata can still be operationally sensitive; restrict access to the OraPulse central schema and its backups.
 - The current scope is single-instance. RAC/`GV$` collection and `INST_ID` dimensions are not implemented or claimed.
-- The collector persists data centrally, but there is no metrics/history API or UI yet. Retention and bounded cleanup are not implemented; plan central-schema capacity and retention before long-running production collection.
+- Metric history can be read through the bounded API described above; there is no metrics dashboard UI yet. Retention cleanup is explicitly invoked by an Admin and is not scheduled automatically, so operators must plan central-schema capacity and invoke cleanup as part of their operations process.
 - Exact view availability, source semantics, column compatibility, licensing and minimum direct grants depend on the Oracle release and deployment configuration. No grants are issued automatically. Review the views listed in [Oracle connections and privileges](oracle-privileges.md) with the Oracle administrator; do not switch to SYS or grant privileges as a workaround.
 
 ## Offline verification
@@ -59,9 +67,9 @@ Run from `backend`:
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync ty check src tests
-uv run --no-sync pytest tests/test_oracle_collection.py tests/test_worker_collection.py tests/test_migrations.py
+uv run --no-sync pytest tests/test_oracle_collection.py tests/test_worker_collection.py tests/test_metric_history.py tests/test_migrations.py
 uv run --no-sync pytest
 uv lock --offline --check
 ```
 
-The collector, scheduler, persistence, and Oracle 19c migration DDL are covered with fake adapters and offline tests. These checks do not connect to Oracle, apply migrations, verify live schema privileges, or establish that the documented sources are available on a particular target. See [the implementation plan](implementation-plan.md) for the latest exact check outcomes and remaining phase gates.
+The collector, scheduler, persistence, history API, paging/downsampling, bounded retention cleanup, and Oracle 19c migration DDL are covered with fake adapters, SQLite, and offline tests. These checks do not connect to Oracle, apply migrations, verify live schema privileges, or establish that the documented sources are available on a particular target. See [the implementation plan](implementation-plan.md) for the latest exact check outcomes and remaining phase gates.

@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     collector_poll_interval_seconds: int = Field(default=1, ge=1, le=30)
     collector_max_rows: int = Field(default=50, ge=1, le=200)
     collector_sql_max_rows: int = Field(default=20, ge=1, le=100)
+    metrics_retention_days: int = Field(default=90, ge=7, le=3650)
+    metrics_retention_batch_size: int = Field(default=1000, ge=1, le=5000)
 
     @field_validator("database_url")
     @classmethod

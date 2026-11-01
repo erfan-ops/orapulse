@@ -1,6 +1,6 @@
 # Architecture Decisions
 
-**Status:** Architecture decisions for the implemented foundation and Step 3 offline collector. Revisit open Oracle compatibility, live grant, retention, and deployment questions only with authorized evidence; do not infer them from offline tests.
+**Status:** Architecture decisions for the implemented foundation and Steps 3–4 offline collector/history APIs. Revisit open Oracle compatibility, live grant, retention operations, and deployment questions only with authorized evidence; do not infer them from offline tests.
 
 ## ADR-001: Separate API and collector processes
 
@@ -76,11 +76,11 @@
 
 ## ADR-010: Initial metrics/time-series storage in central Oracle
 
-**Decision:** Step 3 persists bounded collection runs, schedules, latest identity/capabilities, and metric/session/tablespace/top-SQL samples in the central Oracle schema. Future history APIs must filter by target/sample time, bound time windows/pages, and use targeted indexes. Retention policy and cleanup are not implemented yet. Do not add Redis, Kafka, Kubernetes, or a separate time-series store for the first release without measured scale evidence.
+**Decision:** Step 3 persists bounded collection runs, schedules, latest identity/capabilities, and metric/session/tablespace/top-SQL samples in the central Oracle schema. Step 4 reads scalar history through bounded, authenticated target/metric/time queries with stable cursor pagination, preserves null gaps, and downsamples by fixed time buckets while retaining each non-null bucket's extrema. Retention uses an explicitly invoked, Admin/CSRF-protected cleanup route, one configured batch per sample table per call; no automatic scheduler is enabled. Do not add Redis, Kafka, Kubernetes, or a separate time-series store for the first release without measured scale evidence.
 
 **Reason:** The central Oracle is the supplied application store and is sufficient for a first release until measured retention/write/query scale demonstrates a need to change.
 
-**Consequences:** Define and implement sample-volume monitoring, backup/retention, and bounded cleanup before long-running production collection. Limit Step 3 sample counts and diagnostic row volume; collection tables alone do not implement Step 4 history APIs.
+**Consequences:** Retention defaults to 90 days and the operator must invoke bounded cleanup; monitor sample volume and include central history plus the external encryption key in backup planning before long-running production collection. History returns at most 2,000 scalar observations per page across up to 24 requested catalog keys and a maximum 30-day range. If interval downsampling is requested for a result exceeding one page, the API rejects it rather than returning partial-range extrema; raw pagination uses `interval=0`. Limit Step 3 sample counts and diagnostic row volume; collection data and offline SQL checks do not establish live Oracle compatibility or deployment acceptance.
 
 ## Open compatibility questions
 

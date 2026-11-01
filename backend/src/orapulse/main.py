@@ -17,6 +17,7 @@ from starlette.responses import Response
 from orapulse.api.auth import _dummy_password_hash
 from orapulse.api.auth import router as auth_router
 from orapulse.api.health import router as health_router
+from orapulse.api.metrics import router as metrics_router
 from orapulse.api.targets import router as targets_router
 from orapulse.core.config import Settings, get_settings
 from orapulse.core.logging import configure_logging
@@ -154,6 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(auth_router)
     application.include_router(targets_router)
+    application.include_router(metrics_router)
     return application
 
 

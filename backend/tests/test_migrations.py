@@ -59,5 +59,16 @@ def test_offline_migration_uses_oracle_19c_compatible_types() -> None:
     assert "CREATE INDEX ix_op_metric_samples_target_metric_dimension_time" in sql
     assert "CREATE INDEX ix_op_collection_runs_target_group_time" in sql
     assert "CREATE INDEX ix_op_session_samples_blocker" in sql
+    assert "CREATE INDEX ix_op_metric_samples_target_metric_time" in sql
+    assert sql.count("CREATE INDEX ix_op_metric_samples_run") == 1
+    assert "CREATE INDEX ix_op_metric_samples_retention_time" in sql
+    assert "CREATE INDEX ix_op_session_samples_retention_time" in sql
+    assert "CREATE INDEX ix_op_session_samples_run" in sql
+    assert "CREATE INDEX ix_op_tablespace_samples_retention_time" in sql
+    assert "CREATE INDEX ix_op_tablespace_samples_run" in sql
+    assert "CREATE INDEX ix_op_top_sql_samples_retention_time" in sql
+    assert "CREATE INDEX ix_op_top_sql_samples_run" in sql
+    assert "CREATE INDEX ix_op_collection_runs_finished_at" in sql
     assert "UPDATE op_alembic_version SET version_num='0002_metric_collection'" in sql
+    assert "UPDATE op_alembic_version SET version_num='0003_history_retention'" in sql
     assert "op_alembic_version (version_num)" in sql

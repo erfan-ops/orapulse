@@ -45,6 +45,7 @@ class CollectionRun(Base):
             name="ck_op_collection_runs_status",
         ),
         Index("ix_op_collection_runs_target_group_time", "target_id", "group_name", "started_at"),
+        Index("ix_op_collection_runs_finished_at", "finished_at"),
     )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid4().hex)
@@ -103,6 +104,8 @@ class MetricSample(Base):
             "dimension",
             "sampled_at",
         ),
+        Index("ix_op_metric_samples_target_metric_time", "target_id", "metric_key", "sampled_at"),
+        Index("ix_op_metric_samples_retention_time", "sampled_at"),
         Index("ix_op_metric_samples_run", "run_id"),
     )
 
@@ -133,6 +136,8 @@ class SessionSample(Base):
     __table_args__ = (
         Index("ix_op_session_samples_target_time", "target_id", "sampled_at"),
         Index("ix_op_session_samples_blocker", "target_id", "blocking_session", "sampled_at"),
+        Index("ix_op_session_samples_retention_time", "sampled_at"),
+        Index("ix_op_session_samples_run", "run_id"),
     )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid4().hex)
@@ -159,7 +164,11 @@ class TablespaceSample(Base):
     """Bounded tablespace gauge and observed temporary-space usage."""
 
     __tablename__ = "op_tablespace_samples"
-    __table_args__ = (Index("ix_op_tablespace_samples_target_time", "target_id", "sampled_at"),)
+    __table_args__ = (
+        Index("ix_op_tablespace_samples_target_time", "target_id", "sampled_at"),
+        Index("ix_op_tablespace_samples_retention_time", "sampled_at"),
+        Index("ix_op_tablespace_samples_run", "run_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid4().hex)
     target_id: Mapped[str] = mapped_column(
@@ -179,7 +188,11 @@ class TopSqlSample(Base):
     """Bounded sampled shared-pool SQL counters keyed only by SQL ID."""
 
     __tablename__ = "op_top_sql_samples"
-    __table_args__ = (Index("ix_op_top_sql_samples_target_time", "target_id", "sampled_at"),)
+    __table_args__ = (
+        Index("ix_op_top_sql_samples_target_time", "target_id", "sampled_at"),
+        Index("ix_op_top_sql_samples_retention_time", "sampled_at"),
+        Index("ix_op_top_sql_samples_run", "run_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid4().hex)
     target_id: Mapped[str] = mapped_column(
