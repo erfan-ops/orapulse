@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-interface PanelProps {
+export interface PanelProps {
   eyebrow?: string
   title: string
   subtitle?: string

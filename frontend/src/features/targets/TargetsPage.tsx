@@ -1,10 +1,11 @@
 import { Activity, Database, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '../../api/client'
 import type { AuthenticationMode, Target, TargetInput } from '../../api/client'
 import { useAuth } from '../auth/useAuth'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
 
 interface TargetDraft {
   display_name: string
@@ -70,6 +71,7 @@ export function TargetsPage() {
   const [formError, setFormError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, string>>({})
+  const [pendingRemoval, setPendingRemoval] = useState<Target | null>(null)
   const targets = useQuery({
     queryKey: ['targets'],
     queryFn: api.listTargets,
@@ -108,10 +110,13 @@ export function TargetsPage() {
     },
     onSuccess: async () => {
       setNotice('Database connection removed.')
+      setPendingRemoval(null)
       await queryClient.invalidateQueries({ queryKey: ['targets'] })
     },
     onError: (error) => setFormError(errorMessage(error)),
   })
+
+  const cancelRemoval = useCallback(() => setPendingRemoval(null), [])
 
   const connectionTest = useMutation({
     mutationFn: async (targetId: string) => {
@@ -222,7 +227,7 @@ export function TargetsPage() {
                   <td><div className="target-actions">
                     <button className="secondary-button secondary-button--small" type="button" disabled={connectionTest.isPending} onClick={() => connectionTest.mutate(target.id)}><Activity size={14} />Test</button>
                     <button className="icon-button" type="button" aria-label={`Edit ${target.display_name}`} onClick={() => startEdit(target)}><Pencil size={15} /></button>
-                    <button className="icon-button icon-button--danger" type="button" aria-label={`Delete ${target.display_name}`} onClick={() => { if (window.confirm(`Remove ${target.display_name} from OraPulse?`)) remove.mutate(target.id) }} disabled={remove.isPending}><Trash2 size={15} /></button>
+                    <button className="icon-button icon-button--danger" type="button" aria-label={`Delete ${target.display_name}`} onClick={() => { setPendingRemoval(target); setFormError(null) }} disabled={remove.isPending}><Trash2 size={15} /></button>
                   </div>{testResults[target.id] && <span className="target-test-result" role="status">{testResults[target.id]}</span>}</td>
                 </tr>
               ))}</tbody>
@@ -231,6 +236,17 @@ export function TargetsPage() {
         )}
       </section>
       <p className="target-security-note">Connection tests execute only a fixed read-only identity query. No target configuration or data is changed.</p>
+      <ConfirmDialog
+        open={pendingRemoval !== null}
+        title="Remove database connection?"
+        confirmLabel="Remove database"
+        busy={remove.isPending}
+        error={remove.isError ? errorMessage(remove.error) : null}
+        onCancel={cancelRemoval}
+        onConfirm={() => { if (pendingRemoval) remove.mutate(pendingRemoval.id) }}
+      >
+        {pendingRemoval && <span>Remove <strong>{pendingRemoval.display_name}</strong> from the OraPulse registry? Stored encrypted credentials and future collection configuration will no longer be available for this target.</span>}
+      </ConfirmDialog>
     </div>
   )
 }

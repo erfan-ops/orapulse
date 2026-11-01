@@ -1,18 +1,18 @@
-import { AlertCircle, CircleDashed, RefreshCw } from 'lucide-react'
+import { AlertCircle, CircleDashed, Clock3, RefreshCw } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 interface StatusStateProps {
   title: string
   children: ReactNode
-  kind?: 'loading' | 'error' | 'empty'
+  kind?: 'loading' | 'error' | 'empty' | 'stale'
   action?: () => void
 }
 
 export function StatusState({ title, children, kind = 'empty', action }: StatusStateProps) {
-  const Icon = kind === 'loading' ? CircleDashed : kind === 'error' ? AlertCircle : CircleDashed
+  const Icon = kind === 'error' ? AlertCircle : kind === 'stale' ? Clock3 : CircleDashed
 
   return (
-    <div className={`status-state status-state--${kind}`} role={kind === 'error' ? 'alert' : 'status'}>
+    <div className={`status-state status-state--${kind}`} role={kind === 'error' ? 'alert' : kind === 'loading' ? 'status' : undefined} aria-live={kind === 'stale' || kind === 'empty' ? 'polite' : undefined}>
       <span className="status-state__icon" aria-hidden="true">
         <Icon size={20} strokeWidth={1.7} />
       </span>

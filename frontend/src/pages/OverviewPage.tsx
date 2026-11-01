@@ -1,10 +1,12 @@
 import { Activity, ArrowUpRight, CircleCheck, Clock3, Database, Layers3, Network, ShieldCheck } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { StatusState } from '../components/StatusState'
 import { useApiLiveness, useApiReadiness } from '../features/overview/useHealth'
 
 interface OverviewPageProps {
   onRefresh: () => void
+  canManageDatabases?: boolean
 }
 
 function formatCheckedAt(value: number | null): string {
@@ -12,7 +14,7 @@ function formatCheckedAt(value: number | null): string {
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(value)
 }
 
-export function OverviewPage({ onRefresh }: OverviewPageProps) {
+export function OverviewPage({ onRefresh, canManageDatabases = false }: OverviewPageProps) {
   const liveness = useApiLiveness()
   const readiness = useApiReadiness()
   const lastChecked = Math.max(liveness.dataUpdatedAt, readiness.dataUpdatedAt) || null
@@ -40,22 +42,22 @@ export function OverviewPage({ onRefresh }: OverviewPageProps) {
         <article className="summary-card summary-card--primary">
           <div className="summary-card__top"><span className="summary-card__label">Registered databases</span><span className="summary-card__icon"><Database size={17} /></span></div>
           <div className="summary-card__value">—</div>
-          <div className="summary-card__foot"><span className="summary-note">Target registry is not configured</span></div>
+          <div className="summary-card__foot">{canManageDatabases ? <Link className="summary-note summary-note--link" to="/databases">Manage registered targets</Link> : <span className="summary-note">Registry access restricted</span>}</div>
         </article>
         <article className="summary-card">
           <div className="summary-card__top"><span className="summary-card__label">Healthy</span><span className="summary-card__icon summary-card__icon--green"><CircleCheck size={17} /></span></div>
           <div className="summary-card__value">—</div>
-          <div className="summary-card__foot"><span className="summary-note">No target health checks yet</span></div>
+          <div className="summary-card__foot"><span className="summary-note">Target health summary unavailable</span></div>
         </article>
         <article className="summary-card">
           <div className="summary-card__top"><span className="summary-card__label">Collector</span><span className="summary-card__icon summary-card__icon--violet"><Activity size={17} /></span></div>
-          <div className="summary-card__value summary-card__value--word">Not running</div>
-          <div className="summary-card__foot"><span className="status-indicator status-indicator--muted" /> <span className="summary-note">Worker not implemented</span></div>
+          <div className="summary-card__value summary-card__value--word">Status unavailable</div>
+          <div className="summary-card__foot"><span className="status-indicator status-indicator--muted" /> <span className="summary-note">Collector status is not exposed by the API</span></div>
         </article>
         <article className="summary-card">
           <div className="summary-card__top"><span className="summary-card__label">Active alerts</span><span className="summary-card__icon summary-card__icon--amber"><ShieldCheck size={17} /></span></div>
           <div className="summary-card__value">—</div>
-          <div className="summary-card__foot"><span className="summary-note">Alert rules are not configured</span></div>
+          <div className="summary-card__foot"><span className="summary-note">Alert summary is not exposed by the API</span></div>
         </article>
       </section>
 
@@ -63,14 +65,15 @@ export function OverviewPage({ onRefresh }: OverviewPageProps) {
         <article className="panel panel--fleet">
           <div className="panel__heading panel__heading--row">
             <div><p className="eyebrow">YOUR DATABASES</p><h2>Fleet status</h2><p className="panel__subtitle">Connection health and recent collection activity.</p></div>
-            <span className="panel__tag"><Layers3 size={13} /> REGISTRY N/A</span>
+            <span className="panel__tag"><Layers3 size={13} /> METRICS NOT AVAILABLE</span>
           </div>
           <div className="empty-fleet">
             <div className="empty-fleet__mark"><Database size={24} strokeWidth={1.5} /></div>
-            <p className="empty-fleet__eyebrow">READY FOR YOUR FIRST CONNECTION</p>
-            <h3>Your fleet starts here.</h3>
-            <p className="empty-fleet__copy">Database registration and encrypted connection setup arrive in the security foundation phase. No connection has been configured or tested yet.</p>
-            <div className="empty-fleet__status"><span className="status-indicator status-indicator--muted" /> <span>Waiting for database configuration</span></div>
+            <p className="empty-fleet__eyebrow">COLLECTION SUMMARY UNAVAILABLE</p>
+            <h3>Target telemetry is not available here.</h3>
+            <p className="empty-fleet__copy">The API does not yet provide fleet health or collection summaries. Registered target configuration is available to administrators.</p>
+            <div className="empty-fleet__status"><span className="status-indicator status-indicator--muted" /> <span>No target health or freshness data is shown</span></div>
+            {canManageDatabases && <Link className="secondary-button" to="/databases">Open database registry</Link>}
           </div>
         </article>
 
@@ -90,7 +93,7 @@ export function OverviewPage({ onRefresh }: OverviewPageProps) {
             <div className="connection-row">
               <span className="connection-row__icon connection-row__icon--amber"><Network size={16} /></span>
               <div className="connection-row__text"><strong>Collector worker</strong><span>Independent process</span></div>
-              <span className="check-pill check-pill--muted"><span className="status-indicator" />Not started</span>
+              <span className="check-pill check-pill--muted"><span className="status-indicator" />Status unavailable</span>
             </div>
           </div>
           {isWorking && <StatusState kind="loading" title="Checking services">Reading current health from the OraPulse API.</StatusState>}
@@ -113,8 +116,8 @@ export function OverviewPage({ onRefresh }: OverviewPageProps) {
 
       <section className="info-band" aria-label="Implementation status">
         <span className="info-band__icon"><ShieldCheck size={17} /></span>
-        <div><strong>Live health checks, no invented metrics.</strong><span>Only the API process and central schema are queried today. Target collection, historical metrics and alert APIs have not been implemented yet.</span></div>
-        <span className="info-band__phase">FOUNDATION 01 / 09</span>
+        <div><strong>Health is separate from target telemetry.</strong><span>This page shows live API and central-schema checks. Target metrics and collector freshness are persisted by the backend but are not yet exposed through a fleet overview API.</span></div>
+        <span className="info-band__phase">API HEALTH · LIVE</span>
       </section>
     </div>
   )

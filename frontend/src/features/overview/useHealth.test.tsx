@@ -28,7 +28,7 @@ describe('overview process readiness', () => {
     renderWithQuery(<OverviewPage onRefresh={() => undefined} />)
 
     await waitFor(() => expect(screen.getByText('Central application database is not configured')).toBeInTheDocument())
-    expect(screen.getByText('Your fleet starts here.')).toBeInTheDocument()
+    expect(screen.getByText('Target telemetry is not available here.')).toBeInTheDocument()
     expect(screen.queryByText(/\b\d+(?:\.\d+)?%/)).not.toBeInTheDocument()
   })
 

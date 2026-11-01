@@ -1,10 +1,15 @@
-import { Activity, ArrowUpRight, ChevronDown, Database, LogOut, Shield, X } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { Activity, ArrowUpRight, ChevronDown, Database, LogOut, Moon, Shield, Sun, X } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { DataFreshness } from '../components/DataFreshness'
+import { useAuthenticationExpiry } from '../features/auth/useAuthenticationExpiry'
 import { useAuth } from '../features/auth/useAuth'
 import { RequireRole } from '../features/auth/RequireRole'
+import { safeInternalPath } from '../features/auth/redirect'
+import { DatabaseScope } from '../features/databases/DatabaseScope'
 import { useApiLiveness, useApiReadiness } from '../features/overview/useHealth'
+import { useTheme } from '../features/theme/ThemeProvider'
 import { OverviewPage } from '../pages/OverviewPage'
 import { SignInPage } from '../pages/SignInPage'
 import { TargetsPage } from '../features/targets/TargetsPage'
@@ -33,7 +38,18 @@ function SessionCheck() {
   return <main className="auth-page"><div className="auth-card" role="status">Checking your OraPulse session…</div></main>
 }
 
-function SignOutButton({ compact = false }: { compact?: boolean }) {
+function SignInRedirect() {
+  const location = useLocation()
+  return <Navigate to="/sign-in" replace state={{ from: safeInternalPath(`${location.pathname}${location.search}${location.hash}`) }} />
+}
+
+function SignInSuccessRedirect() {
+  const location = useLocation()
+  const destination = safeInternalPath((location.state as { from?: unknown } | null)?.from)
+  return <Navigate to={destination ?? '/'} replace />
+}
+
+function SignOutButton({ compact = false, closeMenu }: { compact?: boolean; closeMenu?: () => void }) {
   const auth = useAuth()
   const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
@@ -42,6 +58,7 @@ function SignOutButton({ compact = false }: { compact?: boolean }) {
     setError(null)
     try {
       await auth.logout()
+      closeMenu?.()
       navigate('/sign-in', { replace: true })
     } catch {
       setError('Could not sign out. Refresh the session and try again.')
@@ -58,22 +75,40 @@ function SignOutButton({ compact = false }: { compact?: boolean }) {
 
 function Shell() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [isMobileNavigation, setIsMobileNavigation] = useState(false)
+  const [selectedDatabaseId, setSelectedDatabaseId] = useState('')
+  const [comparisonIds, setComparisonIds] = useState<string[]>([])
   const queryClient = useQueryClient()
   const auth = useAuth()
+  const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
+  const location = useLocation()
+  useAuthenticationExpiry()
+
+  useEffect(() => {
+    const media = window.matchMedia?.('(max-width: 760px)')
+    if (!media) return
+    const updateMobileNavigation = () => setIsMobileNavigation(media.matches)
+    updateMobileNavigation()
+    media.addEventListener('change', updateMobileNavigation)
+    return () => media.removeEventListener('change', updateMobileNavigation)
+  }, [])
+
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['health'] })
+    void queryClient.invalidateQueries({ queryKey: ['targets'] })
+    void queryClient.invalidateQueries({ queryKey: ['metric-history'] })
   }, [queryClient])
 
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${menuOpen ? 'sidebar--open' : ''}`} aria-label="Primary navigation">
+      <aside id="primary-navigation" className={`sidebar ${menuOpen ? 'sidebar--open' : ''}`} aria-label="Primary navigation" aria-hidden={isMobileNavigation && !menuOpen}>
         <div className="sidebar__brand-row">
           <Link to="/" className="brand" onClick={() => setMenuOpen(false)} aria-label="OraPulse overview">
             <span className="brand__mark"><Activity size={18} strokeWidth={2.2} /></span>
             <span className="brand__word">ora<span>pulse</span></span>
           </Link>
-          <button className="icon-button sidebar__dismiss" onClick={() => setMenuOpen(false)} aria-label="Close navigation"><X size={18} /></button>
+          <button className="icon-button sidebar__dismiss" onClick={() => setMenuOpen(false)} aria-label="Close navigation drawer"><X size={18} /></button>
         </div>
 
         <div className="sidebar__workspace">
@@ -105,31 +140,38 @@ function Shell() {
 
       {menuOpen && <button className="mobile-scrim" onClick={() => setMenuOpen(false)} aria-label="Close menu" />}
 
-      <main className="main-column">
+      <main className="main-column" onClick={() => { if (menuOpen) setMenuOpen(false) }}>
         <header className="topbar">
-          <div className="topbar__breadcrumbs"><button className="icon-button topbar__menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><span className="hamburger"><i /><i /><i /></span></button><span className="breadcrumb-muted">OraPulse</span><span className="breadcrumb-separator">/</span><span className="breadcrumb-current">Monitoring</span></div>
+          <div className="topbar__breadcrumbs"><button className="icon-button topbar__menu" aria-expanded={menuOpen} aria-controls="primary-navigation" onClick={() => setMenuOpen((open) => !open)} aria-label={menuOpen ? 'Close navigation' : 'Open navigation'}><span className="hamburger"><i /><i /><i /></span></button><span className="breadcrumb-muted">OraPulse</span><span className="breadcrumb-separator">/</span><span className="breadcrumb-current">Monitoring</span></div>
           <div className="topbar__right">
-            {auth.user ? <><span className="connection-summary"><span className="status-indicator status-indicator--muted" /> {auth.user.username} · {auth.user.role}</span><SignOutButton compact /></> : <button className="secondary-button" type="button" onClick={() => navigate('/sign-in')}>Sign in</button>}
+            {auth.user && <DatabaseScope
+              selectedDatabaseId={selectedDatabaseId}
+              setSelectedDatabaseId={setSelectedDatabaseId}
+              comparisonIds={comparisonIds}
+              onComparisonChange={setComparisonIds}
+            />}
+            <DataFreshness sourceAvailable={false} />
+            <button className="icon-button theme-toggle" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+            {auth.user ? <><span className="connection-summary"><span className="status-indicator status-indicator--muted" /> {auth.user.username} · {auth.user.role}</span><SignOutButton compact /></> : <button className="secondary-button" type="button" onClick={() => navigate('/sign-in', { state: { from: safeInternalPath(`${location.pathname}${location.search}${location.hash}`) } })}>Sign in</button>}
           </div>
         </header>
 
         <div className="page-container">
           <Routes>
-            <Route path="/sign-in" element={auth.loading ? <SessionCheck /> : auth.user ? <NavigateHome /> : <SignInPage />} />
-            <Route path="/" element={auth.loading ? <SessionCheck /> : auth.user ? <OverviewPage onRefresh={refresh} /> : <Navigate to="/sign-in" replace />} />
+            <Route path="/sign-in" element={auth.loading ? <SessionCheck /> : auth.user ? <SignInSuccessRedirect /> : <SignInPage />} />
+            <Route path="/" element={auth.loading ? <SessionCheck /> : auth.user ? <OverviewPage onRefresh={refresh} canManageDatabases={auth.user.role === 'admin'} /> : <SignInRedirect />} />
             <Route path="/databases" element={<RequireRole role="admin"><TargetsPage /></RequireRole>} />
             <Route path="*" element={<div className="not-found"><h1>Page not found.</h1><Link to="/">Back to overview <ArrowUpRight size={15} /></Link></div>} />
           </Routes>
-          <footer className="page-footer"><span>ORAPULSE · ORACLE OBSERVABILITY</span><span>Targets are tested read-only; collection is not implemented.</span></footer>
+          <footer className="page-footer"><span>ORAPULSE · ORACLE OBSERVABILITY</span><span>Target health and collector freshness are not yet exposed by the API.</span></footer>
         </div>
       </main>
     </div>
   )
 }
 
-function NavigateHome() {
-  return <Navigate to="/" replace />
-}
 
 export default function App() {
   return <Shell />

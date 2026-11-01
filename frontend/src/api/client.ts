@@ -49,6 +49,66 @@ export interface TargetConnectionTest {
   error_category: string | null
 }
 
+export interface MetricHistoryPoint {
+  sampled_at: string
+  value: number | null
+  raw_value: number | null
+  unit: string
+  raw_unit: string
+  kind: 'gauge' | 'counter'
+  quality: string
+  dimension: string | null
+}
+
+export interface MetricHistorySeries {
+  key: string
+  dimension: string | null
+  unit: string
+  kind: 'gauge' | 'counter'
+  points: MetricHistoryPoint[]
+}
+
+export interface MetricHistoryResponse {
+  database_id: string
+  start: string
+  end: string
+  interval_seconds: number
+  max_points_per_series: number
+  next_before: string | null
+  next_before_id: string | null
+  has_more: boolean
+  series: MetricHistorySeries[]
+}
+
+export interface MetricHistoryQuery {
+  keys: string[]
+  from: string
+  to: string
+  interval?: number
+  limit?: number
+  before?: string
+  before_id?: string
+}
+
+const authenticationExpiryListeners = new Set<() => void>()
+let authenticationExpiryNotificationPending = false
+
+export function onAuthenticationExpired(listener: () => void): () => void {
+  authenticationExpiryListeners.add(listener)
+  return () => {
+    authenticationExpiryListeners.delete(listener)
+  }
+}
+
+function notifyAuthenticationExpired(): void {
+  if (authenticationExpiryNotificationPending) return
+  authenticationExpiryNotificationPending = true
+  queueMicrotask(() => {
+    authenticationExpiryNotificationPending = false
+    for (const listener of authenticationExpiryListeners) listener()
+  })
+}
+
 const configuredBase = import.meta.env.VITE_API_BASE_URL
 const baseUrl = (configuredBase ?? 'http://127.0.0.1:8000').replace(/\/+$/, '')
 
@@ -116,7 +176,8 @@ async function request<T>(
       headers,
       credentials: 'include',
     })
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error
     throw new ApiError('Cannot reach the OraPulse API.', 0)
   }
 
@@ -128,6 +189,9 @@ async function request<T>(
     throw new ApiError('The OraPulse API returned an invalid response.', response.status)
   }
   if (!response.ok) {
+    if (response.status === 401 && path !== '/api/v1/auth/login' && path !== '/api/v1/auth/me') {
+      notifyAuthenticationExpired()
+    }
     const rawDetail = typeof payload === 'object' && payload !== null && 'detail' in payload
       ? (payload as { detail: unknown }).detail
       : null
@@ -191,6 +255,17 @@ export const api = {
   logout: (csrfToken: string): Promise<void> =>
     request('/api/v1/auth/logout', { method: 'POST' }, csrfToken),
   listTargets: (): Promise<Target[]> => request('/api/v1/databases'),
+  getMetricHistory: (databaseId: string, query: MetricHistoryQuery): Promise<MetricHistoryResponse> => {
+    const params = new URLSearchParams()
+    for (const key of query.keys) params.append('keys', key)
+    params.set('from', query.from)
+    params.set('to', query.to)
+    if (query.interval !== undefined) params.set('interval', String(query.interval))
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.before !== undefined) params.set('before', query.before)
+    if (query.before_id !== undefined) params.set('before_id', query.before_id)
+    return request(`/api/v1/databases/${encodeURIComponent(databaseId)}/metrics?${params.toString()}`)
+  },
   createTarget: (target: TargetInput, csrfToken: string): Promise<Target> =>
     request('/api/v1/databases', {
       method: 'POST',

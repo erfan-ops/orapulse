@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import type { AuthenticatedUser, Target } from '../api/client'
 import { AuthProvider } from '../features/auth/AuthProvider'
+import { ThemeProvider } from '../features/theme/ThemeProvider'
 
 const storedTarget: Target = {
   id: 'target-1',
@@ -38,7 +39,7 @@ function renderApp(path: string) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
-        <AuthProvider><App /></AuthProvider>
+        <ThemeProvider><AuthProvider><App /></AuthProvider></ThemeProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -102,7 +103,7 @@ describe('authentication and target UI', () => {
     })
 
     renderApp('/sign-in')
-    expect(screen.getByRole('status')).toHaveTextContent('Checking your OraPulse session…')
+    expect(screen.getByText('Checking your OraPulse session…')).toHaveAttribute('role', 'status')
     expect(screen.queryByLabelText('Username')).not.toBeInTheDocument()
 
     resolveCurrentUser(Response.json({ detail: 'no session' }, { status: 401 }))

@@ -1,11 +1,15 @@
 import { Activity, KeyRound } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../features/auth/useAuth'
+import { safeInternalPath } from '../features/auth/redirect'
 import { ApiError } from '../api/client'
 
 export function SignInPage() {
   const { login, error } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -18,6 +22,8 @@ export function SignInPage() {
     try {
       await login(username, password)
       setPassword('')
+      const redirectTo = safeInternalPath((location.state as { from?: unknown } | null)?.from)
+      navigate(redirectTo ?? '/', { replace: true })
     } catch (cause) {
       const message = cause instanceof ApiError && [401, 403, 422].includes(cause.status)
         ? cause.message

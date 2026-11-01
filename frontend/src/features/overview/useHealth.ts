@@ -1,21 +1,26 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
+import { usePageVisibility } from './usePageVisibility'
 
 export function useApiLiveness() {
+  const isVisible = usePageVisibility()
   return useQuery({
     queryKey: ['health', 'live'],
     queryFn: api.getLiveness,
-    refetchInterval: 30_000,
+    enabled: isVisible,
+    refetchInterval: isVisible ? 30_000 : false,
     retry: false,
     staleTime: 10_000,
   })
 }
 
 export function useApiReadiness() {
+  const isVisible = usePageVisibility()
   return useQuery({
     queryKey: ['health', 'ready'],
     queryFn: api.getReadiness,
-    refetchInterval: 30_000,
+    enabled: isVisible,
+    refetchInterval: isVisible ? 30_000 : false,
     retry: false,
     staleTime: 10_000,
   })
