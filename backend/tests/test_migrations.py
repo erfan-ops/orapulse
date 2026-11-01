@@ -37,9 +37,27 @@ def test_offline_migration_uses_oracle_19c_compatible_types() -> None:
     assert "CREATE TABLE op_users" in sql
     assert "CREATE TABLE op_targets" in sql
     assert "CREATE TABLE op_sessions" in sql
+    collection_tables = (
+        "op_collector_lease",
+        "op_collection_runs",
+        "op_collection_schedules",
+        "op_metric_samples",
+        "op_session_samples",
+        "op_tablespace_samples",
+        "op_top_sql_samples",
+        "op_target_capabilities",
+        "op_database_identities",
+    )
+    for table in collection_tables:
+        assert f"CREATE TABLE {table}" in sql
     assert "active INTEGER NOT NULL" in sql
     assert "enabled INTEGER NOT NULL" in sql
     assert "BOOLEAN" not in sql
     assert "VARCHAR2(32 CHAR)" in sql
     assert "TIMESTAMP NOT NULL" in sql
+    assert "TIMESTAMP WITH TIME ZONE" not in sql
+    assert "CREATE INDEX ix_op_metric_samples_target_metric_dimension_time" in sql
+    assert "CREATE INDEX ix_op_collection_runs_target_group_time" in sql
+    assert "CREATE INDEX ix_op_session_samples_blocker" in sql
+    assert "UPDATE op_alembic_version SET version_num='0002_metric_collection'" in sql
     assert "op_alembic_version (version_num)" in sql

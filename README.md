@@ -16,7 +16,7 @@ uv sync --locked
 uv run orapulse-api
 ```
 
-Do **not** commit either local environment file. Replace example placeholders with local values and percent-encode special characters in the SQLAlchemy URL password. Use the central `orapulse` schema identity for application storage, never SYS; do not use the development SYS target credentials as the application database login. The API's readiness check reports central database connectivity; it does not apply migrations. Review [Oracle connection/security guidance](docs/oracle-privileges.md) before configuring target secrets or applying the first migration. Oracle connectivity/privileges have not been verified in this environment.
+Do **not** commit either local environment file. Replace example placeholders with local values and percent-encode special characters in the SQLAlchemy URL password. Use the central `orapulse` schema identity for application storage, never SYS; do not use the development SYS target credentials as the application database login. The API's readiness check reports central database connectivity; it does not apply migrations. Review [Oracle connection/security guidance](docs/oracle-privileges.md) before configuring target secrets or applying any migration. Oracle connectivity/privileges have not been verified in this environment.
 
 In another terminal:
 
@@ -26,7 +26,9 @@ npm ci
 npm run dev
 ```
 
-The separate `orapulse-collector` command is intentionally an unimplemented skeleton and exits with an explanatory error; it must not be treated as collecting metrics yet. The first Oracle 19c-compatible Alembic migration is present. For a new environment, review the migration and [Oracle setup guidance](docs/oracle-privileges.md) before running it. The operator reports that this migration has already been applied to their central schema; do not rerun it solely to verify status. No live schema/connectivity verification was performed here.
+The `orapulse-collector` is a separate process; it requires the central `ORAPULSE_DATABASE_URL` and `ORAPULSE_TARGET_ENCRYPTION_KEY`. It discovers enabled targets and runs bounded, read-only collection groups under a database lease. It does not start with the API. Step 3 collection currently persists runs, schedules, latest capabilities and identity, scalar metric samples, and bounded session/tablespace/top-SQL summaries to the central schema. No history/API endpoints or frontend dashboards for those samples are implemented yet (Step 4+). See [metrics and collection](docs/metrics.md) for sources, intervals, semantics, limitations, and least-privilege guidance.
+
+The Oracle 19c-compatible collection migration is `0002_metric_collection`. For a new environment, review the migration and [Oracle setup guidance](docs/oracle-privileges.md) before running it. The operator previously reported reviewing and applying the Phase 2 security/registry migration (`0001_security_registry`); this environment did not connect to Oracle, apply `0002_metric_collection`, or independently verify the live revision/schema. Do not rerun migrations solely to verify status.
 
 ## Checks
 
@@ -46,4 +48,4 @@ npm run test
 npm run build
 ```
 
-Operator documentation: [docs/README.md](docs/README.md). See [docs/implementation-plan.md](docs/implementation-plan.md) for the phased implementation status and acceptance checks. Never infer target connectivity or production readiness from a successful local build.
+Operator documentation: [docs/README.md](docs/README.md). See [docs/metrics.md](docs/metrics.md) for collector behavior and limits, [docs/data-model.md](docs/data-model.md) for persistence, and [docs/implementation-plan.md](docs/implementation-plan.md) for phased implementation status and acceptance checks. Never infer target connectivity or production readiness from a successful local build.

@@ -5,10 +5,11 @@ from __future__ import annotations
 import ipaddress
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from threading import BoundedSemaphore, Condition, Lock
 from time import monotonic
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
 import oracledb
 import structlog
@@ -16,11 +17,30 @@ from sqlalchemy import URL, Engine, create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from orapulse.core.config import Settings
+from orapulse.core.secrets import decrypt_secret
+
 if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
-from orapulse.core.config import Settings
-from orapulse.core.secrets import decrypt_secret
+    from orapulse.oracle.collector import TargetCollection
+    from orapulse.oracle.metrics import MetricGroup
+
+
+class OracleCollector(Protocol):
+    """Typed collector contract used only over a manager-enforced read-only connection."""
+
+    def collect(
+        self,
+        connection: Connection,
+        group: MetricGroup,
+        *,
+        target_id: str,
+        row_limit: int,
+        sql_row_limit: int,
+        now: datetime | None = None,
+    ) -> TargetCollection: ...
+
 
 log = structlog.get_logger(__name__)
 
@@ -276,6 +296,48 @@ class TargetConnectionManager:
             ):
                 log.warning("Oracle target connection shutdown reached its deadline")
         managed.engine.dispose()
+
+    def collect_read_only(
+        self,
+        target: TargetConnection,
+        collector: OracleCollector,
+        *,
+        group: MetricGroup,
+        target_id: str | None = None,
+        now: datetime | None = None,
+        row_limit: int = 50,
+        sql_row_limit: int = 20,
+    ) -> TargetCollection:
+        """Run one typed metric group under manager-enforced read-only and capacity bounds."""
+
+        if not 1 <= row_limit <= 200 or not 1 <= sql_row_limit <= 100:
+            raise ValueError("Oracle collection row limits exceed supported safety bounds")
+        if target_id not in {None, "", target.target_id}:
+            raise ValueError("Oracle collection target identifier does not match connection")
+        managed = self._target(target)
+        if not self._lease(managed):
+            raise RuntimeError("Oracle target configuration changed during collection")
+        if not self._global_slots.acquire(timeout=self._connect_timeout):
+            self._release_lease(managed)
+            raise TimeoutError("Oracle collector connection capacity is unavailable")
+        if not managed.semaphore.acquire(timeout=self._connect_timeout):
+            self._global_slots.release()
+            self._release_lease(managed)
+            raise TimeoutError("Oracle target collection capacity is unavailable")
+        try:
+            with managed.engine.connect() as connection:
+                return collector.collect(
+                    connection,
+                    group,
+                    target_id=target.target_id,
+                    row_limit=row_limit,
+                    sql_row_limit=sql_row_limit,
+                    now=now,
+                )
+        finally:
+            managed.semaphore.release()
+            self._global_slots.release()
+            self._release_lease(managed)
 
     def test_connection(self, target: TargetConnection) -> dict[str, object]:
         """Perform a read-only identity check and return only safe result metadata."""

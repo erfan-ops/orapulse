@@ -59,6 +59,21 @@ class Settings(BaseSettings):
     )
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    collector_identity_interval_seconds: int = Field(default=30, ge=5, le=3600)
+    collector_sessions_interval_seconds: int = Field(default=15, ge=5, le=3600)
+    collector_workload_interval_seconds: int = Field(default=20, ge=5, le=3600)
+    collector_waits_interval_seconds: int = Field(default=45, ge=5, le=3600)
+    collector_memory_interval_seconds: int = Field(default=60, ge=5, le=3600)
+    collector_storage_interval_seconds: int = Field(default=300, ge=10, le=86_400)
+    collector_top_sql_interval_seconds: int = Field(default=60, ge=10, le=3600)
+    collector_jitter_seconds: float = Field(default=3.0, ge=0, le=60)
+    collector_failure_backoff_base_seconds: int = Field(default=15, ge=1, le=900)
+    collector_failure_backoff_max_seconds: int = Field(default=900, ge=1, le=3600)
+    collector_concurrency: int = Field(default=4, ge=1, le=8)
+    collector_lease_seconds: int = Field(default=60, ge=15, le=3600)
+    collector_poll_interval_seconds: int = Field(default=1, ge=1, le=30)
+    collector_max_rows: int = Field(default=50, ge=1, le=200)
+    collector_sql_max_rows: int = Field(default=20, ge=1, le=100)
 
     @field_validator("database_url")
     @classmethod

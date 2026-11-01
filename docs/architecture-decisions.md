@@ -1,6 +1,6 @@
 # Architecture Decisions
 
-**Status:** Initial decisions, made before application implementation. Update this record when a later phase verifies or changes an assumption.
+**Status:** Architecture decisions for the implemented foundation and Step 3 offline collector. Revisit open Oracle compatibility, live grant, retention, and deployment questions only with authorized evidence; do not infer them from offline tests.
 
 ## ADR-001: Separate API and collector processes
 
@@ -28,11 +28,11 @@
 
 ## ADR-004: Read-only, capability-aware Oracle collectors
 
-**Decision:** Collect only version-aware, supported real-time dynamic performance views, aggregate efficiently, record per-feature capability errors, and default to single-instance support. Do not require AWR/ASH or Diagnostic/Tuning Pack features, and do not offer DDL/DML, kill-session, grants, or arbitrary SQL.
+**Decision:** Step 3 collects from a fixed set of read-only real-time dynamic performance and data-dictionary query contracts. Each query reports an independent capability/error state; missing data is not turned into a successful zero. The implemented baseline targets single-instance sources. Do not require AWR/ASH or Diagnostic/Tuning Pack history, and do not offer target DDL/DML, kill-session, grants, or arbitrary SQL.
 
-**Reason:** Oracle version, privilege and licensing differ; degradable capabilities are safer and more truthful than fabricated values or all-or-nothing collection.
+**Reason:** Oracle release, privilege, and licensing differ; explicit per-query degradation is safer and more truthful than fabricated values or all-or-nothing collection.
 
-**Consequences:** Source view/columns/grants and metric semantics must be documented and integration-tested when access is available. RAC is not claimed until separately implemented and tested.
+**Consequences:** Current source views, metrics, units, sampling defaults, bounds, and limitations are documented in [`metrics.md`](metrics.md); least-privilege review belongs to the operator. Offline fake-adapter tests do not establish actual view/column/grant compatibility. RAC is not claimed until separately implemented and tested.
 
 ## ADR-005: UTC-naive persistence timestamps
 
@@ -76,11 +76,11 @@
 
 ## ADR-010: Initial metrics/time-series storage in central Oracle
 
-**Decision:** Persist sampled metric/history and alert state in the central Oracle schema, with queries keyed by target and sample time, bounded time windows/pages, targeted indexes, and an explicitly documented retention policy. Do not add Redis, Kafka, Kubernetes, or a separate time-series store for the first release.
+**Decision:** Step 3 persists bounded collection runs, schedules, latest identity/capabilities, and metric/session/tablespace/top-SQL samples in the central Oracle schema. Future history APIs must filter by target/sample time, bound time windows/pages, and use targeted indexes. Retention policy and cleanup are not implemented yet. Do not add Redis, Kafka, Kubernetes, or a separate time-series store for the first release without measured scale evidence.
 
-**Reason:** The central Oracle is supplied and is sufficient for a first release until measured retention/write/query scale demonstrates a need to change.
+**Reason:** The central Oracle is the supplied application store and is sufficient for a first release until measured retention/write/query scale demonstrates a need to change.
 
-**Consequences:** Estimate sample volume and document backup/retention and cleanup operations; bound collection cadence and API query windows. Avoid speculative indexes or unbounded SQL/session snapshots.
+**Consequences:** Define and implement sample-volume monitoring, backup/retention, and bounded cleanup before long-running production collection. Limit Step 3 sample counts and diagnostic row volume; collection tables alone do not implement Step 4 history APIs.
 
 ## Open compatibility questions
 

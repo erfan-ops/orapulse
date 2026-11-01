@@ -4,7 +4,7 @@
 
 OraPulse uses two intentionally separate Oracle roles:
 
-- **Central application schema:** `ORAPULSE_DATABASE_URL` connects as a dedicated `orapulse` application-schema identity. It owns OraPulse users, revocable sessions, encrypted target definitions, and future metrics. The API readiness check executes a read-only `SELECT 1 FROM dual`. Alembic uses this identity only; migrations must never run as SYS.
+- **Central application schema:** `ORAPULSE_DATABASE_URL` connects as a dedicated `orapulse` application-schema identity. It owns OraPulse users, revocable sessions, encrypted target definitions, collection runs/schedules, sampled metrics, and capability/identity state. The API readiness check executes a read-only `SELECT 1 FROM dual`. Alembic uses this identity only; migrations must never run as SYS.
 - **Monitored target:** per-target endpoints and authentication mode are stored in the central schema. Target passwords are encrypted with `ORAPULSE_TARGET_ENCRYPTION_KEY`; API responses return only safe connection metadata and `has_credentials`. Target access is bounded, timed, and opens transactions in Oracle read-only mode. There is no arbitrary SQL or target DDL/DML route.
 
 The central service and a DWH monitoring target may share a host/service but must use separate connection records, users, passwords, and privileges.
@@ -59,9 +59,23 @@ The importer accepts only the fixed `.secrets/targets.json` path, refuses symbol
 
 The SYS account is not a deployment recommendation. It is accepted only when all of these are true: environment is explicitly `development`, `ORAPULSE_ALLOW_DEVELOPMENT_SYSDBA=true`, username is exactly `SYS` case-insensitively, and authentication mode is explicitly `sysdba`. `python-oracledb` receives `AUTH_MODE_SYSDBA`; ordinary SYS/password authentication is rejected. The target manager additionally issues only fixed read-only diagnostic queries and starts read-only transactions. Never place a SYS URL in the central application database setting.
 
-For production, create a dedicated least-privilege monitoring user and grant only the read access needed for separately implemented collector capabilities. No grants are issued by OraPulse. Exact minimum view grants will be documented per collector when those collectors land; currently only a fixed, read-only identity test is implemented.
+For production, create a dedicated least-privilege monitoring user and grant only the read access needed for the collector capabilities you intend to enable. No grants are issued by OraPulse. The Step 3 collector uses these fixed source views/contracts; actual grant syntax and whether direct grants are required depends on your Oracle configuration and must be reviewed with its administrator:
 
-## Applying the first schema migration
+| Capability | Fixed read-only source | Operational note |
+|---|---|---|
+| Identity | `V$DATABASE`, `V$INSTANCE`, `V$VERSION` | Readable identity is used for fingerprinting and rate-baseline validity. |
+| Session summary/diagnostics | `V$SESSION` | Aggregate counts and a row-limited list of active or blocked user sessions; no SQL text/binds. |
+| Workload counters | `V$SYSSTAT` | Explicit allowlist of five system-stat counters. |
+| Host CPU | `V$OSSTAT` | Reads `BUSY_TIME` and `IDLE_TIME`; CPU percent is derived only from two valid counter rates. |
+| Wait counters | `V$SYSTEM_WAIT_CLASS` | Non-idle wait classes; no AWR/ASH history. |
+| Memory | `V$SGA`, `V$PGASTAT` | Selected SGA/PGA byte observations. |
+| Tablespace usage | `DBA_TABLESPACE_USAGE_METRICS`, `DBA_TABLESPACES` | This data-dictionary capability may require additional explicit review/grants; do not broaden privileges automatically. |
+| Temporary usage | `V$TEMP_SPACE_HEADER` | Collected independently; can degrade if view/columns are unavailable. |
+| Top SQL counters | `V$SQLSTATS` | Row-limited shared-pool SQL ID/counters only; SQL text and binds are excluded. |
+
+The collector runs fixed `SELECT` statements over manager-controlled read-only transactions. Each query is isolated: a missing grant or unsupported view is recorded as a capability state without discarding successful sibling data. Review [Metrics and Collection](metrics.md) for interval defaults, units, derivations, bounds, and limitations. Do not run migrations as SYS; do not switch to SYS or grant privileges as a fallback when a monitored view is unavailable.
+
+## Applying schema migrations
 
 Back up the central schema before applying DDL. Confirm explicitly that the environment grants schema-owner DDL required for the `orapulse` application identity. Review the migration source and offline Oracle DDL first:
 
@@ -71,7 +85,7 @@ uv run alembic upgrade head --sql
 uv run alembic upgrade head
 ```
 
-The first command compiles SQL only; it does not connect. The second applies the migration to the central `ORAPULSE_DATABASE_URL` only. The operator reports reviewing the final SQL and applying the migration. This environment did not apply it or independently verify the current revision, schema contents, connectivity, or privileges. Do not rerun the migration merely for verification, switch identities, or grant privileges if deployment checks fail. The initial migration is authored for Oracle 19c: boolean application values use `INTEGER` columns constrained to `0` or `1`, UUIDs use 32-character hexadecimal strings, and persisted timestamps use plain Oracle `TIMESTAMP` without time zone. It creates only `op_users`, `op_targets`, `op_sessions`, and `op_alembic_version` in the central schema. Offline SQL was generated and reviewed; production verification remains the operator's responsibility. Subsequent migration work should remain reviewable and reversible where data semantics allow.
+The first command compiles SQL only; it does not connect. The second applies pending migrations to the central `ORAPULSE_DATABASE_URL` only. The operator previously reported reviewing and applying the Phase 2 security/registry migration (`0001_security_registry`). This environment did not apply `0002_metric_collection` or independently verify the current revision, schema contents, connectivity, or privileges. Do not rerun migrations merely for verification, switch identities, or grant privileges if deployment checks fail. The migrations target Oracle 19c: boolean application values use `INTEGER` columns constrained to `0` or `1`, UUIDs use 32-character hexadecimal strings, and persisted timestamps use plain Oracle `TIMESTAMP` without time zone. The collection revision adds central lease, run, schedule, metric sample, bounded session/tablespace/top-SQL sample, capability, and latest identity tables. Offline SQL is generated and tested by the repository; that is not proof of live schema state. Subsequent migration work should remain reviewable and reversible where data semantics allow.
 
 ## Encryption backup and rotation
 

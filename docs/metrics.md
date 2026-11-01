@@ -1,0 +1,67 @@
+# Metrics and Collection
+
+## Implemented scope
+
+Step 3 implements a standalone collector for a single Oracle instance per target. It executes fixed, read-only `SELECT` statements and persists collection runs, schedules, latest capability state and identity, scalar metric samples, and bounded session, tablespace, and top-SQL summaries in the central OraPulse schema. The collector is not started by FastAPI. Metric/history read APIs, retention cleanup, and production dashboard views are not implemented yet; they are later phase work. This is not a claim of live Oracle compatibility or connectivity: this environment ran offline tests only, and did not verify target privileges or query behavior against an Oracle database.
+
+The collector creates a central-store lease before scheduling so separate collector processes do not collect concurrently. It discovers enabled targets in a stable order, limits discovery to 64 targets, submits bounded concurrent work, and allows at most one active group per target in one process. Defaults and hard bounds are listed below. Each target connection is manager-controlled, uses a read-only transaction, has a bounded call timeout, and runs only the collector's fixed SQL; target DDL/DML, grants, session termination, and arbitrary SQL are not supported.
+
+Start the API and collector as separate processes from `backend` after configuring the central application schema and target-encryption key in the protected local environment:
+
+```powershell
+uv run orapulse-api
+```
+
+```powershell
+uv run orapulse-collector
+```
+
+The collector exits with a configuration error if `ORAPULSE_DATABASE_URL` or `ORAPULSE_TARGET_ENCRYPTION_KEY` is absent. Apply reviewed migrations to the central schema using the dedicated `orapulse` schema identity only—never SYS. See [Oracle connections and privileges](oracle-privileges.md). Starting the command does not by itself prove a connection succeeded or that any target has the required grants.
+
+## Collection groups and metric catalog
+
+Intervals are configurable using the settings in the table. Every collected group also performs the fixed identity query, so the worker can associate observations with a stable instance fingerprint. The standalone `identity` group refreshes the persisted identity/capability state on its own cadence as well.
+
+| Group / default interval | Metric keys and meaning | Source | Kind, units, and derivation |
+|---|---|---|---|
+| Identity / 30 s | Database ID/name, role, open mode, Oracle version, startup time, instance name/number, and host name, where returned. | `V$DATABASE`, `V$INSTANCE`, `V$VERSION` | Identity metadata, not a performance rate. A fingerprint based on database/instance/startup identity is used to reject rates across instance changes. |
+| Sessions / 15 s | `sessions.total`, `sessions.active`, `sessions.inactive`, `sessions.other`; a bounded diagnostic sample also contains session ID, username, status, program, machine, SQL ID, event, wait class, blocker ID, and seconds in wait. | `V$SESSION` | Session counts are gauges in sessions. Diagnostic rows are sampled for active user sessions or sessions with a blocker; they contain no SQL text or bind values. |
+| Workload / 20 s | `workload.logical_reads`, `workload.physical_reads`, `workload.redo_bytes`, `workload.user_commits`, `workload.user_rollbacks`; `host.cpu_busy_time_cs`, `host.cpu_idle_time_cs`, and derived `host.cpu_percent`. | `V$SYSSTAT`, `V$OSSTAT` | System statistics are cumulative counters (raw counts/bytes); rates are per second. Busy/idle raw values are centiseconds; their valid rates are centiseconds per second. CPU percent is calculated from the two valid busy/idle rates and is absent unless both are valid and their sum is positive. |
+| Waits / 45 s | `waits.time_waited` and `waits.total_waits`, dimensioned by non-idle wait class. | `V$SYSTEM_WAIT_CLASS` | Cumulative wait-time counters (centiseconds) and wait-count counters; valid deltas are stored as per-second rates. |
+| Memory / 60 s | `memory.sga_bytes`, `memory.pga_allocated_bytes`, `memory.pga_inuse_bytes`. | `V$SGA`, `V$PGASTAT` | Byte gauges. Allocated and in-use PGA remain separate observations; do not sum them as though independent memory pools. |
+| Storage / 300 s | `storage.tablespace_used_bytes`, `storage.tablespace_capacity_bytes`, and `storage.temp_used_bytes`, dimensioned by tablespace name. | `DBA_TABLESPACE_USAGE_METRICS` joined to `DBA_TABLESPACES`; `V$TEMP_SPACE_HEADER` | Byte gauges. Used space and the view-reported capacity are block counts multiplied by block size. Temporary usage is recorded where a same-named tablespace has a corresponding permanent tablespace row; it is not a complete temp-space inventory API. A utilization percentage is not currently defined as a stored metric. |
+| Top SQL / 60 s | `top_sql.elapsed_time_us`, `top_sql.cpu_time_us`, `top_sql.buffer_gets`, `top_sql.executions`, dimensioned by SQL ID. | `V$SQLSTATS` | Cumulative shared-pool counters (microseconds/counts); scalar samples retain raw values and derive rates only from valid same-SQL-ID samples. A separate bounded summary stores the observed raw counters and SQL ID, not SQL text. This is periodic sampling of the current shared SQL area, not historical AWR analysis. |
+
+The default jitter is 3 seconds. Worker concurrency defaults to 4 (configurable from 1 to 8); target connection concurrency is bounded, with at most one connection per target. Collection row limits default to 50 for ordinary bounded lists and 20 for top SQL (hard maxima 200 and 100 respectively). Session, tablespace, and top-SQL list queries bind their row limit. Connection setup and database call timeouts are bounded by the connection manager. Failed groups use capped exponential backoff (default base 15 seconds, maximum 900 seconds); another target or group can continue independently.
+
+## Counter validity and unavailable data
+
+A first observation is stored as a baseline, not presented as a valid rate. A rate is derived as `(current raw counter - previous raw counter) / elapsed seconds` only when elapsed time is positive, the instance fingerprint is stable, and the counter has not decreased. A restart, changed identity, reset, missing value, or invalid interval leaves the rate unavailable and updates/resets a baseline only where valid. Missing or unsupported metrics are not replaced with fabricated zeroes. Session aggregation's zero-valued state buckets represent the result of the explicit count query, not a substitute for an unavailable query.
+
+Each fixed query has its own capability result. Insufficient privileges, missing views, unsupported SQL/version, connection errors, timeouts, invalid results, and overall availability are recorded using safe categories rather than raw driver messages. One optional query failure does not discard successful sibling queries. A group with at least one successful data query can still persist successful measurements while recording partial capability state.
+
+Timestamps are persisted as plain SQL `TIMESTAMP` / SQLAlchemy `TIMESTAMP(timezone=False)` and normalized to UTC-naive values. Counter baseline and scheduling logic use these UTC-normalized instants.
+
+## Safety, licensing, and limitations
+
+- Target SQL is fixed in `backend/src/orapulse/oracle/metrics.py`; it is not constructed from request or target-provided SQL. The connection manager starts Oracle transactions in read-only mode.
+- The base collector does not query `DBA_HIST_*`, AWR, ASH, `V$ACTIVE_SESSION_HISTORY`, SQL text, or bind values, and does not rely on Diagnostic/Tuning Pack history.
+- Session and SQL summaries are bounded. SQL IDs and session metadata can still be operationally sensitive; restrict access to the OraPulse central schema and its backups.
+- The current scope is single-instance. RAC/`GV$` collection and `INST_ID` dimensions are not implemented or claimed.
+- The collector persists data centrally, but there is no metrics/history API or UI yet. Retention and bounded cleanup are not implemented; plan central-schema capacity and retention before long-running production collection.
+- Exact view availability, source semantics, column compatibility, licensing and minimum direct grants depend on the Oracle release and deployment configuration. No grants are issued automatically. Review the views listed in [Oracle connections and privileges](oracle-privileges.md) with the Oracle administrator; do not switch to SYS or grant privileges as a workaround.
+
+## Offline verification
+
+Run from `backend`:
+
+```powershell
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync ty check src tests
+uv run --no-sync pytest tests/test_oracle_collection.py tests/test_worker_collection.py tests/test_migrations.py
+uv run --no-sync pytest
+uv lock --offline --check
+```
+
+The collector, scheduler, persistence, and Oracle 19c migration DDL are covered with fake adapters and offline tests. These checks do not connect to Oracle, apply migrations, verify live schema privileges, or establish that the documented sources are available on a particular target. See [the implementation plan](implementation-plan.md) for the latest exact check outcomes and remaining phase gates.
