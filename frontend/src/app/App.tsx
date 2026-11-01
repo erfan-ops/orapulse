@@ -1,5 +1,5 @@
 import { Activity, ArrowUpRight, ChevronDown, Database, LogOut, Moon, Shield, Sun, X } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { DataFreshness } from '../components/DataFreshness'
@@ -13,6 +13,7 @@ import { useTheme } from '../features/theme/ThemeProvider'
 import { OverviewPage } from '../pages/OverviewPage'
 import { SignInPage } from '../pages/SignInPage'
 import { TargetsPage } from '../features/targets/TargetsPage'
+import { DatabaseDashboardPage } from '../features/metrics/DatabaseDashboardPage'
 
 function HealthDot() {
   const liveness = useApiLiveness()
@@ -78,12 +79,27 @@ function Shell() {
   const [isMobileNavigation, setIsMobileNavigation] = useState(false)
   const [selectedDatabaseId, setSelectedDatabaseId] = useState('')
   const [comparisonIds, setComparisonIds] = useState<string[]>([])
+  const previousPrincipal = useRef<string | null | undefined>(undefined)
   const queryClient = useQueryClient()
   const auth = useAuth()
   const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
   const location = useLocation()
   useAuthenticationExpiry()
+
+  useEffect(() => {
+    if (auth.loading) return
+    const principal = auth.user ? `${auth.user.username}:${auth.user.role}` : null
+    if (previousPrincipal.current === principal) return
+    if (previousPrincipal.current !== undefined) {
+      setSelectedDatabaseId('')
+      setComparisonIds([])
+      void queryClient.cancelQueries({ queryKey: ['metric-history'] })
+      queryClient.removeQueries({ queryKey: ['metric-history'] })
+      queryClient.removeQueries({ queryKey: ['targets'] })
+    }
+    previousPrincipal.current = principal
+  }, [auth.loading, auth.user, queryClient])
 
   useEffect(() => {
     const media = window.matchMedia?.('(max-width: 760px)')
@@ -99,6 +115,21 @@ function Shell() {
     void queryClient.invalidateQueries({ queryKey: ['targets'] })
     void queryClient.invalidateQueries({ queryKey: ['metric-history'] })
   }, [queryClient])
+  const handleDashboardDatabaseSelect = useCallback((databaseId: string) => {
+    setSelectedDatabaseId(databaseId)
+    if (!databaseId) return
+    setComparisonIds((previous) => previous.includes(databaseId)
+      ? previous.filter((id) => id !== databaseId)
+      : previous)
+  }, [])
+  const handleComparisonChange = useCallback((databaseIds: string[]) => {
+    setComparisonIds(databaseIds.filter((id) => id !== selectedDatabaseId).slice(0, 2))
+  }, [selectedDatabaseId])
+  const handleScopeSelect = useCallback((databaseId: string) => {
+    setSelectedDatabaseId(databaseId)
+    if (databaseId) navigate(`/databases/${encodeURIComponent(databaseId)}`)
+    else if (location.pathname.startsWith('/databases/')) navigate('/')
+  }, [location.pathname, navigate])
 
   return (
     <div className="app-shell">
@@ -144,11 +175,12 @@ function Shell() {
         <header className="topbar">
           <div className="topbar__breadcrumbs"><button className="icon-button topbar__menu" aria-expanded={menuOpen} aria-controls="primary-navigation" onClick={() => setMenuOpen((open) => !open)} aria-label={menuOpen ? 'Close navigation' : 'Open navigation'}><span className="hamburger"><i /><i /><i /></span></button><span className="breadcrumb-muted">OraPulse</span><span className="breadcrumb-separator">/</span><span className="breadcrumb-current">Monitoring</span></div>
           <div className="topbar__right">
-            {auth.user && <DatabaseScope
+            {auth.user && auth.user.role === 'admin' && <DatabaseScope
               selectedDatabaseId={selectedDatabaseId}
               setSelectedDatabaseId={setSelectedDatabaseId}
               comparisonIds={comparisonIds}
-              onComparisonChange={setComparisonIds}
+              onComparisonChange={handleComparisonChange}
+              onDatabaseSelect={handleScopeSelect}
             />}
             <DataFreshness sourceAvailable={false} />
             <button className="icon-button theme-toggle" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
@@ -163,6 +195,7 @@ function Shell() {
             <Route path="/sign-in" element={auth.loading ? <SessionCheck /> : auth.user ? <SignInSuccessRedirect /> : <SignInPage />} />
             <Route path="/" element={auth.loading ? <SessionCheck /> : auth.user ? <OverviewPage onRefresh={refresh} canManageDatabases={auth.user.role === 'admin'} /> : <SignInRedirect />} />
             <Route path="/databases" element={<RequireRole role="admin"><TargetsPage /></RequireRole>} />
+            <Route path="/databases/:databaseId" element={auth.loading ? <SessionCheck /> : auth.user ? <DatabaseDashboardPage comparisonIds={comparisonIds} onDatabaseSelect={handleDashboardDatabaseSelect} /> : <SignInRedirect />} />
             <Route path="*" element={<div className="not-found"><h1>Page not found.</h1><Link to="/">Back to overview <ArrowUpRight size={15} /></Link></div>} />
           </Routes>
           <footer className="page-footer"><span>ORAPULSE · ORACLE OBSERVABILITY</span><span>Target health and collector freshness are not yet exposed by the API.</span></footer>

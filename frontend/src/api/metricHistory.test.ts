@@ -43,6 +43,37 @@ describe('metric history API client', () => {
     expect(response.series[0]?.points[0]?.value).toBe(25.5)
   })
 
+  it('normalizes Decimal JSON strings while preserving raw counters and null samples', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      database_id: 'db-a', start: '2026-10-30T11:00:00Z', end: '2026-10-30T12:00:00Z',
+      interval_seconds: 0, max_points_per_series: 2000, next_before: null, next_before_id: null, has_more: false,
+      series: [{ key: 'host.cpu_percent', dimension: null, unit: 'percent', kind: 'gauge', points: [
+        { sampled_at: '2026-10-30T11:30:00Z', value: '25.50', raw_value: '25.50', unit: 'percent', raw_unit: 'percent', kind: 'gauge', quality: 'observed', dimension: null },
+        { sampled_at: '2026-10-30T11:45:00Z', value: null, raw_value: '900719925474099312345', unit: 'percent', raw_unit: 'percent', kind: 'gauge', quality: 'baseline', dimension: null },
+      ] }],
+    })))
+
+    const response = await api.getMetricHistory('db-a', {
+      keys: ['host.cpu_percent'], from: '2026-10-30T11:00:00Z', to: '2026-10-30T12:00:00Z',
+    })
+    expect(response.series[0]?.points.map(({ value }) => value)).toEqual([25.5, null])
+    expect(response.series[0]?.points[0]?.raw_value).toBe('25.50')
+    expect(response.series[0]?.points[1]?.raw_value).toBe('900719925474099312345')
+  })
+
+  it('rejects malformed or non-finite Decimal strings from metric history', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      database_id: 'db-a', start: '2026-10-30T11:00:00Z', end: '2026-10-30T12:00:00Z',
+      interval_seconds: 0, max_points_per_series: 2000, next_before: null, next_before_id: null, has_more: false,
+      series: [{ key: 'host.cpu_percent', dimension: null, unit: 'percent', kind: 'gauge', points: [
+        { sampled_at: '2026-10-30T11:30:00Z', value: 'NaN', raw_value: 'NaN', unit: 'percent', raw_unit: 'percent', kind: 'gauge', quality: 'observed', dimension: null },
+      ] }],
+    })))
+    await expect(api.getMetricHistory('db-a', {
+      keys: ['host.cpu_percent'], from: '2026-10-30T11:00:00Z', to: '2026-10-30T12:00:00Z',
+    })).rejects.toMatchObject({ status: 200 })
+  })
+
   it('notifies registered listeners for protected-request session expiry, but not login failures', async () => {
     const listener = vi.fn()
     const unsubscribe = (await import('./client')).onAuthenticationExpired(listener)

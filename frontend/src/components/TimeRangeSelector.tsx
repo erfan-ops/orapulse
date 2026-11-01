@@ -13,6 +13,8 @@ interface TimeRangeSelectorProps {
   value: TimeRange
   onChange: (range: TimeRange) => void
   disabled?: boolean
+  disabledRanges?: readonly TimeRange[]
+  disabledReason?: string
   label?: string
 }
 
@@ -20,22 +22,30 @@ export function TimeRangeSelector({
   value,
   onChange,
   disabled = false,
+  disabledRanges = [],
+  disabledReason = 'This range is not currently supported.',
   label = 'Time range',
 }: TimeRangeSelectorProps) {
   return (
     <div className="time-range-selector" role="group" aria-label={label}>
-      {TIME_RANGES.map((range) => (
-        <button
-          className={`time-range-selector__option ${value === range.id ? 'time-range-selector__option--active' : ''}`}
-          type="button"
-          key={range.id}
-          aria-pressed={value === range.id}
-          disabled={disabled}
-          onClick={() => onChange(range.id)}
-        >
-          {range.label}
-        </button>
-      ))}
+      {TIME_RANGES.map((range) => {
+        const unavailable = disabledRanges.includes(range.id)
+        return (
+          <button
+            className={`time-range-selector__option ${value === range.id ? 'time-range-selector__option--active' : ''}`}
+            type="button"
+            key={range.id}
+            aria-label={`${range.label}${unavailable ? `, unavailable: ${disabledReason}` : ''}`}
+            aria-pressed={value === range.id}
+            aria-describedby={unavailable ? 'time-range-unavailable-reason' : undefined}
+            disabled={disabled || unavailable}
+            onClick={() => onChange(range.id)}
+          >
+            {range.label}
+          </button>
+        )
+      })}
+      {disabledRanges.length > 0 && <span className="sr-only" id="time-range-unavailable-reason">{disabledReason}</span>}
     </div>
   )
 }

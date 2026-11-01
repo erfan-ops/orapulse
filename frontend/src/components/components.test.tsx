@@ -48,6 +48,14 @@ describe('shared operator components', () => {
     expect(onChange).toHaveBeenCalledWith('6h')
   })
 
+  it('explains when dashboard history ranges are unavailable', () => {
+    const reason = 'Longer ranges need safe full-window aggregation.'
+    render(<TimeRangeSelector value="1h" onChange={() => undefined} disabledRanges={['24h', '7d', '30d']} disabledReason={reason} />)
+    expect(screen.getByRole('button', { name: `24 hours, unavailable: ${reason}` })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '1 hour' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText(reason)).toBeInTheDocument()
+  })
+
   it('supports loading, error, empty, and stale chart panel states', () => {
     const { rerender } = render(<ChartPanel title="CPU history" state={{ kind: 'loading', title: 'Loading metrics', description: 'Reading persisted samples.' }}><div>Chart contents</div></ChartPanel>)
     expect(screen.getByRole('status')).toHaveTextContent('Loading metrics')

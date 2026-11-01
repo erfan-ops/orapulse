@@ -27,12 +27,16 @@ afterEach(() => {
 function ScopeHarness({
   onComparisonChange,
   onSelectionChange,
+  initialSelectedDatabaseId = '',
+  initialComparisonIds = [],
 }: {
   onComparisonChange: (ids: string[]) => void
   onSelectionChange: (id: string) => void
+  initialSelectedDatabaseId?: string
+  initialComparisonIds?: string[]
 }) {
-  const [selectedDatabaseId, setSelectedDatabaseId] = useState('')
-  const [comparisonIds, setComparisonIds] = useState<string[]>([])
+  const [selectedDatabaseId, setSelectedDatabaseId] = useState(initialSelectedDatabaseId)
+  const [comparisonIds, setComparisonIds] = useState<string[]>(initialComparisonIds)
   return <DatabaseScope
     selectedDatabaseId={selectedDatabaseId}
     setSelectedDatabaseId={(id) => { setSelectedDatabaseId(id); onSelectionChange(id) }}
@@ -41,23 +45,33 @@ function ScopeHarness({
   />
 }
 
-function renderScope(role: 'admin' | 'viewer' = 'admin') {
+function renderScope(
+  role: 'admin' | 'viewer' = 'admin',
+  enabledIds = databases.map(({ id }) => id),
+  initialSelectedDatabaseId = '',
+  initialComparisonIds: string[] = [],
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
     const url = String(input)
     if (url.endsWith('/api/v1/auth/me')) return Response.json({ ...admin, role })
-    return Response.json(databases)
+    return Response.json(databases.map((target) => ({ ...target, enabled: enabledIds.includes(target.id) })))
   }))
   const onComparisonChange = vi.fn()
   const onSelectionChange = vi.fn()
   const view = render(<QueryClientProvider client={queryClient}><ThemeProvider><AuthProvider>
-    <ScopeHarness onComparisonChange={onComparisonChange} onSelectionChange={onSelectionChange} />
+    <ScopeHarness
+      onComparisonChange={onComparisonChange}
+      onSelectionChange={onSelectionChange}
+      initialSelectedDatabaseId={initialSelectedDatabaseId}
+      initialComparisonIds={initialComparisonIds}
+    />
   </AuthProvider></ThemeProvider></QueryClientProvider>)
   return { ...view, onComparisonChange, onSelectionChange }
 }
 
 describe('global database scope', () => {
-  it('lets Admins select targets and compare no more than four', async () => {
+  it('lets Admins select a primary target and compare only stable palette targets', async () => {
     const { onComparisonChange, onSelectionChange } = renderScope()
     const selector = await screen.findByRole('combobox', { name: 'Selected database' })
     await waitFor(() => expect(selector).not.toBeDisabled())
@@ -68,14 +82,23 @@ describe('global database scope', () => {
 
     fireEvent.click(screen.getByText('Compare'))
     const firstComparison = await screen.findByRole('checkbox', { name: 'Database 0' })
-    fireEvent.click(firstComparison)
-    expect(onComparisonChange).toHaveBeenLastCalledWith(['db-0'])
+    expect(firstComparison).toBeDisabled()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Database 1' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Database 2' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Database 3' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Database 4' }))
-    expect(screen.getByRole('checkbox', { name: 'Database 4' })).toBeDisabled()
-    expect(onComparisonChange).toHaveBeenLastCalledWith(['db-0', 'db-1', 'db-2', 'db-3'])
+    expect(screen.getByRole('checkbox', { name: /Database 3 · comparison unavailable/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Database 4 · comparison unavailable/ })).toBeDisabled()
+    expect(onComparisonChange).toHaveBeenLastCalledWith(['db-1', 'db-2'])
+  })
+
+  it('filters disabled, duplicate, primary, and overflow comparison IDs', async () => {
+    const { onComparisonChange } = renderScope(
+      'admin',
+      ['db-0', 'db-1', 'db-2', 'db-4'],
+      'db-0',
+      ['db-0', 'db-1', 'db-1', 'db-2', 'db-3'],
+    )
+    await screen.findByRole('combobox', { name: 'Selected database' })
+    await waitFor(() => expect(onComparisonChange).toHaveBeenLastCalledWith(['db-1', 'db-2']))
   })
 
   it('does not show an Admin-only target registry selector to Viewers', async () => {

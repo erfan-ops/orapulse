@@ -52,7 +52,7 @@ export interface TargetConnectionTest {
 export interface MetricHistoryPoint {
   sampled_at: string
   value: number | null
-  raw_value: number | null
+  raw_value: number | string | null
   unit: string
   raw_unit: string
   kind: 'gauge' | 'counter'
@@ -213,6 +213,46 @@ async function request<T>(
   return payload as T
 }
 
+const DECIMAL_WIRE_VALUE = /^[+-]?(?:(?:\d+(?:\.\d*)?)|(?:\.\d+))(?:[eE][+-]?\d+)?$/
+
+function normalizeHistoryNumber(value: unknown, preserveDecimalString = false): number | string | null {
+  if (value === null) return null
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && DECIMAL_WIRE_VALUE.test(value.trim())) {
+    if (preserveDecimalString) return value
+    const number = Number(value)
+    if (Number.isFinite(number)) return number
+  }
+  throw new ApiError('The OraPulse API returned an invalid response.', 200)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function normalizeMetricHistoryResponse(payload: unknown): MetricHistoryResponse {
+  if (!isRecord(payload) || !Array.isArray(payload.series)) {
+    throw new ApiError('The OraPulse API returned an unexpected metric-history response.', 200)
+  }
+  const series = payload.series.map((item) => {
+    if (!isRecord(item) || !Array.isArray(item.points)) {
+      throw new ApiError('The OraPulse API returned an unexpected metric-history response.', 200)
+    }
+    const points = item.points.map((point) => {
+      if (!isRecord(point)) {
+        throw new ApiError('The OraPulse API returned an unexpected metric-history response.', 200)
+      }
+      return {
+        ...point,
+        value: normalizeHistoryNumber(point.value),
+        raw_value: normalizeHistoryNumber(point.raw_value, true),
+      }
+    })
+    return { ...item, points }
+  })
+  return { ...payload, series } as unknown as MetricHistoryResponse
+}
+
 async function getHealth(path: '/health/live' | '/health/ready'): Promise<HealthResponse> {
   let response: Response
   try {
@@ -255,7 +295,7 @@ export const api = {
   logout: (csrfToken: string): Promise<void> =>
     request('/api/v1/auth/logout', { method: 'POST' }, csrfToken),
   listTargets: (): Promise<Target[]> => request('/api/v1/databases'),
-  getMetricHistory: (databaseId: string, query: MetricHistoryQuery): Promise<MetricHistoryResponse> => {
+  getMetricHistory: (databaseId: string, query: MetricHistoryQuery, signal?: AbortSignal): Promise<MetricHistoryResponse> => {
     const params = new URLSearchParams()
     for (const key of query.keys) params.append('keys', key)
     params.set('from', query.from)
@@ -264,7 +304,10 @@ export const api = {
     if (query.limit !== undefined) params.set('limit', String(query.limit))
     if (query.before !== undefined) params.set('before', query.before)
     if (query.before_id !== undefined) params.set('before_id', query.before_id)
-    return request(`/api/v1/databases/${encodeURIComponent(databaseId)}/metrics?${params.toString()}`)
+    return request<unknown>(
+      `/api/v1/databases/${encodeURIComponent(databaseId)}/metrics?${params.toString()}`,
+      signal ? { signal } : {},
+    ).then(normalizeMetricHistoryResponse)
   },
   createTarget: (target: TargetInput, csrfToken: string): Promise<Target> =>
     request('/api/v1/databases', {
