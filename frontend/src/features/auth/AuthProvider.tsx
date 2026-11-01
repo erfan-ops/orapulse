@@ -49,8 +49,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    void refresh()
-  }, [refresh])
+    let active = true
+
+    async function hydrateSession() {
+      try {
+        const current = await api.getCurrentUser()
+        if (!active) return
+        setUser(current)
+        setCsrfToken(current.csrf_token)
+        setError(null)
+      } catch (cause) {
+        if (!active) return
+        setUser(null)
+        setCsrfToken(null)
+        setError(cause instanceof ApiError && cause.status === 401 ? null : safeError(cause))
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    void hydrateSession()
+    return () => {
+      active = false
+    }
+  }, [])
 
   const login = useCallback(async (username: string, password: string) => {
     setError(null)
