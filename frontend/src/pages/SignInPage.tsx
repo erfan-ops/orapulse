@@ -1,7 +1,7 @@
 import { Activity, KeyRound } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { useAuth } from '../features/auth/AuthProvider'
+import { useAuth } from '../features/auth/useAuth'
 import { ApiError } from '../api/client'
 
 export function SignInPage() {

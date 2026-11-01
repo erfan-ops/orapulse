@@ -1,19 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, ApiError } from '../../api/client'
 import type { AuthenticatedUser } from '../../api/client'
-
-interface AuthContextValue {
-  user: AuthenticatedUser | null
-  csrfToken: string | null
-  loading: boolean
-  error: string | null
-  login: (username: string, password: string) => Promise<void>
-  logout: () => Promise<void>
-  refresh: () => Promise<void>
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null)
+import { AuthContext } from './auth-context'
 
 function safeError(error: unknown): string {
   if (error instanceof ApiError && [401, 403, 422].includes(error.status)) return error.message
@@ -102,10 +91,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth(): AuthContextValue {
-  const value = useContext(AuthContext)
-  if (!value) throw new Error('useAuth must be used inside AuthProvider')
-  return value
 }

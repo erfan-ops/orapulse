@@ -2,7 +2,7 @@ import { Activity, ArrowUpRight, ChevronDown, Database, LogOut, Shield, X } from
 import { useCallback, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
-import { useAuth } from '../features/auth/AuthProvider'
+import { useAuth } from '../features/auth/useAuth'
 import { RequireRole } from '../features/auth/RequireRole'
 import { useApiLiveness, useApiReadiness } from '../features/overview/useHealth'
 import { OverviewPage } from '../pages/OverviewPage'

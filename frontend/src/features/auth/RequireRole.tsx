@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
-import { useAuth } from './AuthProvider'
+import { useAuth } from './useAuth'
 
 export function RequireRole({ children, role }: { children: ReactNode; role: 'admin' }) {
   const auth = useAuth()

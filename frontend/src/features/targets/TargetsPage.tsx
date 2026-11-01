@@ -4,7 +4,7 @@ import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '../../api/client'
 import type { AuthenticationMode, Target, TargetInput } from '../../api/client'
-import { useAuth } from '../auth/AuthProvider'
+import { useAuth } from '../auth/useAuth'
 
 interface TargetDraft {
   display_name: string
