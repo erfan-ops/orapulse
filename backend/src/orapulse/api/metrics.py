@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,11 +42,11 @@ def metric_history(
     authenticated: _Authenticated,
     session: _DbSession,
     keys: Annotated[list[str], Query(min_length=1, max_length=MAX_HISTORY_METRICS)],
-    start: Annotated[datetime, Query(alias="from")],
-    end: Annotated[datetime, Query(alias="to")],
+    start: Annotated[str, Query(alias="from")],
+    end: Annotated[str, Query(alias="to")],
     interval_seconds: Annotated[int, Query(ge=0, le=86_400, alias="interval")] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_HISTORY_PAGE_SIZE)] = 2_000,
-    before: Annotated[datetime | None, Query()] = None,
+    before: Annotated[str | None, Query()] = None,
     before_id: Annotated[
         str | None, Query(pattern=r"^[0-9a-f]{32}$", min_length=32, max_length=32)
     ] = None,

@@ -54,4 +54,4 @@ quote-style = "double"
 
 [tool.ty.environment]
 python-version = "3.12"
-root = ["src", "tests"]
+root = ["src", "."]

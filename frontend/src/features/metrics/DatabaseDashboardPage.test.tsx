@@ -57,9 +57,19 @@ function renderDashboard({
   preloadedTargets?: Target[]
   onDatabaseSelect?: (databaseId: string) => void
   databaseId?: string
-  initialEnd?: number
 } = {}) {
   vi.spyOn(api, 'getMetricHistory').mockImplementation(async (id, query) => responseFor(id, query))
+  vi.spyOn(api, 'getSessions').mockImplementation(async (id) => ({
+    database_id: id,
+    sampled_at: null,
+    run_id: null,
+    snapshot_count: null,
+    rows: [],
+    offset: 0,
+    next_offset: null,
+    has_more: false,
+    row_count: 0,
+  }))
   vi.spyOn(api, 'listTargets').mockResolvedValue(targets)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (preloadedTargets) queryClient.setQueryData(['targets'], preloadedTargets)
@@ -73,6 +83,7 @@ function renderDashboard({
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   window.localStorage.clear()
@@ -87,6 +98,39 @@ describe('database metric dashboard', () => {
     expect(within(summary).getByLabelText('SGA')).toHaveTextContent('1GiB')
     expect(api.getMetricHistory).toHaveBeenCalledWith('db-a', expect.objectContaining({ keys: expect.arrayContaining(['host.cpu_percent', 'memory.sga_bytes']), interval: 0, limit: 2000 }), expect.any(AbortSignal))
     expect(api.listTargets).not.toHaveBeenCalled()
+  })
+
+  it('requests waits, storage, and SQL rates while rendering their distinct units and scope notes', async () => {
+    const responseFor = (id: string, query: MetricHistoryQuery): MetricHistoryResponse => {
+      if (query.keys.includes('waits.time_waited')) return history(id, { series: [{
+        key: 'waits.time_waited', dimension: 'User I/O', unit: 'centiseconds_per_second', kind: 'counter',
+        points: [{ sampled_at: query.to, value: 5, raw_value: '1200', unit: 'centiseconds_per_second', raw_unit: 'centiseconds', kind: 'counter', quality: 'valid', dimension: 'User I/O' }],
+      }] })
+      if (query.keys.includes('storage.tablespace_used_bytes')) return history(id, { series: [
+        { key: 'storage.tablespace_used_bytes', dimension: 'USERS', unit: 'bytes', kind: 'gauge', points: [{ sampled_at: query.to, value: 50 * 1024 ** 3, raw_value: '53687091200', unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: 'USERS' }] },
+        { key: 'storage.tablespace_capacity_bytes', dimension: 'USERS', unit: 'bytes', kind: 'gauge', points: [{ sampled_at: query.to, value: 100 * 1024 ** 3, raw_value: '107374182400', unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: 'USERS' }] },
+      ] })
+      if (query.keys.includes('storage.temp_used_bytes')) return history(id, { series: [{
+        key: 'storage.temp_used_bytes', dimension: 'TEMP', unit: 'bytes', kind: 'gauge',
+        points: [{ sampled_at: query.to, value: 10 * 1024 ** 3, raw_value: '10737418240', unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: 'TEMP' }],
+      }] })
+      if (query.keys.includes('top_sql.elapsed_time_us')) return history(id, { series: [{
+        key: 'top_sql.elapsed_time_us', dimension: 'abc123', unit: 'microseconds_per_second', kind: 'counter',
+        points: [{ sampled_at: query.to, value: 12_000, raw_value: '1200000', unit: 'microseconds_per_second', raw_unit: 'microseconds', kind: 'counter', quality: 'valid', dimension: 'abc123' }],
+      }] })
+      return history(id)
+    }
+    renderDashboard({ role: 'admin', responseFor })
+    await screen.findByRole('heading', { name: 'Wait pressure' })
+    expect(await screen.findByRole('heading', { name: 'Tablespace capacity and temporary use' })).toBeInTheDocument()
+    expect(screen.getByText(/Temporary used bytes only/)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Observed SQL workload' })).toBeInTheDocument()
+    expect(screen.getByText(/not a global ranking/)).toBeInTheDocument()
+    const requests = vi.mocked(api.getMetricHistory).mock.calls.map((call) => call[1].keys)
+    expect(requests.some((keys) => keys.includes('waits.time_waited'))).toBe(true)
+    expect(requests.some((keys) => keys.includes('storage.tablespace_used_bytes') && keys.includes('storage.tablespace_capacity_bytes'))).toBe(true)
+    expect(requests.some((keys) => keys.includes('storage.temp_used_bytes'))).toBe(true)
+    expect(requests.some((keys) => keys.includes('top_sql.elapsed_time_us'))).toBe(true)
   })
 
   it('keeps null latest observations unavailable instead of carrying the prior number forward', async () => {
@@ -106,26 +150,25 @@ describe('database metric dashboard', () => {
   })
 
   it('advances the fixed UTC window on refresh and refetches within the same minute', async () => {
-    const initialEnd = Date.parse('2026-10-30T12:00:10Z')
-    vi.useFakeTimers()
-    vi.setSystemTime(initialEnd)
+    let currentTime = Date.parse('2026-10-30T12:00:10Z')
+    vi.spyOn(Date, 'now').mockImplementation(() => currentTime)
     const requestedBounds: Array<{ from: string; to: string }> = []
     const responseFor = (id: string, query: MetricHistoryQuery) => {
-      requestedBounds.push({ from: query.from, to: query.to })
+      if (query.keys.includes('host.cpu_percent')) requestedBounds.push({ from: query.from, to: query.to })
       return history(id)
     }
-    renderDashboard({ initialEnd, responseFor })
+    renderDashboard({ responseFor })
     await screen.findByRole('img', { name: /CPU utilization/ })
     expect(requestedBounds[0]?.to).toBe('2026-10-30T12:00:00.000Z')
 
     await act(async () => {
-      vi.setSystemTime(Date.parse('2026-10-30T12:01:05Z'))
+      currentTime = Date.parse('2026-10-30T12:01:05Z')
       fireEvent.click(screen.getByRole('button', { name: 'Refresh metric history' }))
     })
     await waitFor(() => expect(requestedBounds.some(({ to }) => to === '2026-10-30T12:01:00.000Z')).toBe(true))
 
     await act(async () => {
-      vi.setSystemTime(Date.parse('2026-10-30T12:01:20Z'))
+      currentTime = Date.parse('2026-10-30T12:01:20Z')
       fireEvent.click(screen.getByRole('button', { name: 'Refresh metric history' }))
     })
     await waitFor(() => expect(requestedBounds.filter(({ to }) => to === '2026-10-30T12:01:00.000Z')).toHaveLength(2))
@@ -146,7 +189,7 @@ describe('database metric dashboard', () => {
     } })
     const alerts = await screen.findAllByRole('alert')
     expect(alerts.length).toBeGreaterThan(0)
-    expect(alerts.every((element) => element.textContent?.includes('Metric history is unavailable'))).toBe(true)
+    expect(alerts.some((element) => element.textContent?.includes('Metric history is unavailable'))).toBe(true)
     expect(screen.queryByRole('img', { name: /CPU utilization/ })).not.toBeInTheDocument()
     const summary = screen.getByRole('region', { name: 'Latest persisted observations' })
     expect(within(summary).getByLabelText('Host CPU')).toHaveTextContent('—')
@@ -154,10 +197,11 @@ describe('database metric dashboard', () => {
 
   it('keeps a cached complete chart visible after a failed refresh', async () => {
     let rejectRefresh: ((error: Error) => void) | undefined
-    let call = 0
-    renderDashboard({ responseFor: async (id) => {
-      call += 1
-      if (call === 1) return history(id)
+    let baseQueryCall = 0
+    renderDashboard({ responseFor: async (id, query) => {
+      if (!query.keys.includes('host.cpu_percent')) return history(id)
+      baseQueryCall += 1
+      if (baseQueryCall === 1) return history(id)
       return new Promise<MetricHistoryResponse>((_resolve, reject) => { rejectRefresh = reject })
     } })
     expect(await screen.findByRole('img', { name: /CPU utilization/ })).toBeInTheDocument()
@@ -230,36 +274,40 @@ describe('database metric dashboard', () => {
     await screen.findByRole('img', { name: /CPU utilization/ })
     expect(screen.queryByText('Secret Admin label')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Database history.' })).toBeInTheDocument()
-    expect(api.getMetricHistory).toHaveBeenCalledTimes(1)
-    expect(api.getMetricHistory).toHaveBeenCalledWith('db-a', expect.anything(), expect.any(AbortSignal))
+    const dashboardCalls = vi.mocked(api.getMetricHistory).mock.calls.filter(([, query]) => query.keys.includes('host.cpu_percent'))
+    expect(dashboardCalls).toHaveLength(1)
+    expect(dashboardCalls[0]?.[0]).toBe('db-a')
     expect(api.listTargets).not.toHaveBeenCalled()
   })
 
   it('shows an unsupported Admin primary alone and does not cycle comparison colors', async () => {
-    const primary = { ...target, id: 'db-d', display_name: 'Unsupported primary' }
-    const second = { ...target, id: 'db-a', display_name: 'Palette slot one' }
-    const third = { ...target, id: 'db-b', display_name: 'Palette slot two' }
-    const fourth = { ...target, id: 'db-c', display_name: 'Palette slot three' }
-    const fifth = { ...target, id: 'db-d', display_name: 'Outside palette' }
+    const first = { ...target, id: 'db-a', display_name: 'Palette slot one' }
+    const second = { ...target, id: 'db-b', display_name: 'Palette slot two' }
+    const third = { ...target, id: 'db-c', display_name: 'Palette slot three' }
+    const fourth = { ...target, id: 'db-d', display_name: 'Outside palette one' }
+    const fifth = { ...target, id: 'db-z', display_name: 'Unsupported primary' }
     vi.spyOn(api, 'getMetricHistory').mockImplementation(async (id) => history(id))
-    vi.spyOn(api, 'listTargets').mockResolvedValue([primary, second, third, fourth, fifth])
+    vi.spyOn(api, 'listTargets').mockResolvedValue([fifth, second, fourth, first, third])
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const { rerender } = render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/databases/db-z']}><ThemeProvider>
+    render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/databases/db-z']}><ThemeProvider>
       <AuthContext.Provider value={{ user: admin, csrfToken: admin.csrf_token, loading: false, error: null, login: async () => undefined, logout: async () => undefined, refresh: async () => undefined }}>
-        <Routes><Route path="/databases/:databaseId" element={<DatabaseDashboardPage comparisonIds={['db-a', 'db-b']} />} /></Routes>
+        <Routes><Route path="/databases/:databaseId" element={<DatabaseDashboardPage comparisonIds={['db-a', 'db-b', 'db-c', 'db-d']} />} /></Routes>
       </AuthContext.Provider>
     </ThemeProvider></MemoryRouter></QueryClientProvider>)
     await screen.findByRole('img', { name: /CPU utilization/ })
     expect(screen.getAllByText(/outside the validated comparison palette/).length).toBeGreaterThan(0)
-    expect(api.getMetricHistory).toHaveBeenCalledTimes(1)
-    expect(api.getMetricHistory).toHaveBeenCalledWith('db-z', expect.anything(), expect.any(AbortSignal))
+    const dashboardCalls = vi.mocked(api.getMetricHistory).mock.calls.filter(([, query]) => query.keys.includes('host.cpu_percent'))
+    expect(dashboardCalls).toHaveLength(1)
+    expect(dashboardCalls[0]?.[0]).toBe('db-z')
     expect(screen.getAllByText(/Persisted observations for Unsupported primary/).length).toBeGreaterThan(0)
+  })
 
-    rerender(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/databases/db-a']}><ThemeProvider>
-      <AuthContext.Provider value={{ user: admin, csrfToken: admin.csrf_token, loading: false, error: null, login: async () => undefined, logout: async () => undefined, refresh: async () => undefined }}>
-        <Routes><Route path="/databases/:databaseId" element={<DatabaseDashboardPage comparisonIds={['db-b', 'db-c', 'db-d']} />} /></Routes>
-      </AuthContext.Provider>
-    </ThemeProvider></MemoryRouter></QueryClientProvider>)
+  it('compares only two additional palette targets even if shell state is oversized', async () => {
+    const registered = ['db-a', 'db-b', 'db-c', 'db-d', 'db-e'].map((id) => ({ ...target, id, display_name: `Target ${id}` }))
+    renderDashboard({ role: 'admin', comparisonIds: ['db-b', 'db-c', 'db-d', 'db-e'], targets: registered })
+    await screen.findByRole('img', { name: /CPU utilization/ })
+    const dashboardCalls = vi.mocked(api.getMetricHistory).mock.calls.filter(([, query]) => query.keys.includes('host.cpu_percent'))
+    expect(dashboardCalls.map(([id]) => id).sort()).toEqual(['db-a', 'db-b', 'db-c'])
   })
 
   it('updates the scope callback for a directly loaded database route', async () => {

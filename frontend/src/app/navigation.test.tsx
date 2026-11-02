@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import App from './App'
+
+vi.mock('echarts-for-react', () => ({ default: (props: { role?: string; 'aria-label'?: string }) => <div role={props.role} aria-label={props['aria-label']} /> }))
 import { AuthProvider } from '../features/auth/AuthProvider'
 import { ThemeProvider } from '../features/theme/ThemeProvider'
 
@@ -31,7 +33,8 @@ function renderAt(
     if (url.endsWith('/api/v1/auth/logout')) return new Response(null, { status: 204 })
     throw new Error(`Unexpected API request: ${url}`)
   })))
-  return render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[path]}><LocationProbe /><ThemeProvider><AuthProvider><App /></AuthProvider></ThemeProvider></MemoryRouter></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[path]}><LocationProbe /><ThemeProvider><AuthProvider><App /></AuthProvider></ThemeProvider></MemoryRouter></QueryClientProvider>)
+  return { ...view, queryClient }
 }
 
 afterEach(() => {
@@ -68,6 +71,71 @@ describe('application shell', () => {
     expect(screen.getByTestId('current-location')).toHaveTextContent('/databases/db-a|')
     expect(calls.some((url) => new URL(url).pathname === '/api/v1/databases/db-a/metrics')).toBe(true)
     expect(calls.some((url) => new URL(url).pathname === '/api/v1/databases')).toBe(false)
+  })
+
+  it('clears protected caches and suppresses Admin comparisons after an Admin-to-Viewer transition', async () => {
+    let currentUser: typeof admin | typeof viewer = admin
+    let rejectNextComparison = false
+    let viewerAuthCheckIndex = -1
+    const calls: string[] = []
+    const { queryClient } = renderAt('/databases/db-a', async (input) => {
+      const url = String(input)
+      calls.push(url)
+      if (url.endsWith('/api/v1/auth/me')) {
+        if (currentUser.role === 'viewer') viewerAuthCheckIndex = calls.length - 1
+        return Response.json(currentUser)
+      }
+      if (url.endsWith('/health/live')) return Response.json({ status: 'ok', checks: null })
+      if (url.endsWith('/health/ready')) return Response.json({ status: 'ready', checks: { central_database: 'ok' } })
+      if (url.endsWith('/api/v1/overview')) return Response.json({
+        generated_at: '2026-11-02T10:59:30Z', stale_after_seconds: 180, total_targets: 0, included_targets: 0,
+        has_more_targets: false, healthy: 0, degraded: 0, unreachable: 0, no_recent_success: 0, stale: 0, unavailable: 0,
+        targets: [], recent_failures: [], has_more_failures: false,
+      })
+      if (url.endsWith('/api/v1/databases')) return Response.json([
+        { id: 'db-a', display_name: 'Primary', host: 'db-a.invalid', port: 1521, service_name: 'svc-a', username: 'monitor', authentication_mode: 'password', enabled: true, has_credentials: true },
+        { id: 'db-b', display_name: 'Secondary', host: 'db-b.invalid', port: 1521, service_name: 'svc-b', username: 'monitor', authentication_mode: 'password', enabled: true, has_credentials: true },
+        { id: 'db-c', display_name: 'Third', host: 'db-c.invalid', port: 1521, service_name: 'svc-c', username: 'monitor', authentication_mode: 'password', enabled: true, has_credentials: true },
+      ])
+      const parsed = new URL(url)
+      if (parsed.pathname === '/api/v1/databases/db-b/metrics' && rejectNextComparison) {
+        rejectNextComparison = false
+        currentUser = viewer
+        return Response.json({ detail: 'session expired' }, { status: 401 })
+      }
+      if (['/api/v1/databases/db-a/metrics', '/api/v1/databases/db-b/metrics', '/api/v1/databases/db-c/metrics'].includes(parsed.pathname)) {
+        return Response.json({
+          database_id: parsed.pathname.split('/')[4], start: parsed.searchParams.get('from'), end: parsed.searchParams.get('to'),
+          interval_seconds: 0, max_points_per_series: 2000, next_before: null, next_before_id: null, has_more: false,
+          series: [{ key: 'host.cpu_percent', dimension: null, unit: 'percent', kind: 'gauge', points: [{ sampled_at: '2026-11-02T10:59:00Z', value: 42, raw_value: 42, unit: 'percent', raw_unit: 'percent', kind: 'gauge', quality: 'observed', dimension: null }] }],
+        })
+      }
+      throw new Error(`Unexpected API request: ${url}`)
+    })
+    await screen.findByRole('heading', { name: 'Primary.' })
+    expect(await screen.findByRole('img', { name: /CPU utilization/ })).toBeInTheDocument()
+    const selector = await screen.findByRole('combobox', { name: 'Selected database' })
+    fireEvent.change(selector, { target: { value: 'db-a' } })
+    fireEvent.click(screen.getByText('Compare'))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Secondary' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Third' }))
+    await waitFor(() => expect(calls.some((url) => new URL(url).pathname === '/api/v1/databases/db-c/metrics')).toBe(true))
+    expect(queryClient.getQueryCache().findAll({ queryKey: ['metric-history'] }).length).toBeGreaterThan(0)
+    expect(queryClient.getQueryCache().findAll({ queryKey: ['targets'] }).length).toBeGreaterThan(0)
+
+    rejectNextComparison = true
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh metric history' }))
+    await waitFor(() => expect(screen.getByText('reader · viewer')).toBeInTheDocument())
+    expect(await screen.findByRole('heading', { name: 'Database history.' })).toBeInTheDocument()
+    expect(screen.queryByText('Primary')).not.toBeInTheDocument()
+    expect(screen.queryByText('Secondary')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Selected database' })).not.toBeInTheDocument()
+    await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: ['targets'] }).every((query) => query.state.data === undefined)).toBe(true))
+    await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: ['metric-history'] }).every((query) => query.queryKey[1] === 'db-a')).toBe(true))
+    await waitFor(() => expect(viewerAuthCheckIndex).toBeGreaterThan(-1))
+    const requestsAfterViewerTransition = calls.slice(viewerAuthCheckIndex + 1).map((url) => new URL(url).pathname)
+    expect(requestsAfterViewerTransition.some((path) => path.endsWith('/metrics') && path !== '/api/v1/databases/db-a/metrics')).toBe(false)
+    expect(requestsAfterViewerTransition).not.toContain('/api/v1/databases')
   })
 
   it('redirects unauthenticated detail requests to sign in and preserves the route', async () => {
@@ -121,6 +189,11 @@ describe('application shell', () => {
       if (url.endsWith('/health/live')) return Response.json({ status: 'ok', checks: null })
       if (url.endsWith('/health/ready')) return Response.json({ status: 'ready', checks: { central_database: 'ok' } })
       if (url.endsWith('/api/v1/databases')) return Response.json([])
+      if (url.endsWith('/api/v1/overview')) return Response.json({
+        generated_at: new Date().toISOString(), stale_after_seconds: 180, total_targets: 0, included_targets: 0,
+        has_more_targets: false, healthy: 0, degraded: 0, unreachable: 0, no_recent_success: 0, stale: 0, unavailable: 0,
+        targets: [], recent_failures: [], has_more_failures: false,
+      })
       if (init?.method === 'POST' && url.endsWith('/api/v1/auth/logout')) return new Response(null, { status: 204 })
       throw new Error(`Unexpected API request: ${url}`)
     })

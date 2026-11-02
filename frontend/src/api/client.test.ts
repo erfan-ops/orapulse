@@ -66,6 +66,36 @@ describe('API client authentication and target contracts', () => {
     expect(new Headers(test?.init?.headers).get('X-CSRF-Token')).toBe('csrf-token')
   })
 
+  it('preserves diagnostic snapshot counts and the Top-SQL sort in continuation requests', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input))
+      return Response.json({})
+    }))
+
+    const cursor = {
+      sampled_at: '2026-10-20T12:00:00.000000Z',
+      run_id: 'a'.repeat(32),
+      snapshot_count: 4,
+      limit: 2,
+      offset: 2,
+    }
+    await api.getSessions('db-a', cursor)
+    await api.getTablespaces('db-a', cursor)
+    await api.getTopSql('db-a', 'cpu_time_us', cursor)
+
+    expect(calls).toHaveLength(3)
+    for (const call of calls) {
+      const params = new URL(call).searchParams
+      expect(params.get('sampled_at')).toBe(cursor.sampled_at)
+      expect(params.get('run_id')).toBe(cursor.run_id)
+      expect(params.get('snapshot_count')).toBe('4')
+      expect(params.get('limit')).toBe('2')
+      expect(params.get('offset')).toBe('2')
+    }
+    expect(new URL(calls[2] ?? '').searchParams.get('sort_by')).toBe('cpu_time_us')
+  })
+
   it('preserves safe API validation detail but redacts invalid secret-field messages', async () => {
     let payload: unknown = { detail: 'safe detail' }
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(payload, { status: 422 })))

@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from orapulse.core.time import utc_iso, utc_naive
+from orapulse.core.time import parse_iso8601_timestamp, utc_iso, utc_naive
 from orapulse.oracle.metrics import METRIC_CATALOG
 
 METRIC_DEFINITIONS = {definition.key: definition for definition in METRIC_CATALOG}
@@ -40,14 +40,18 @@ class MetricHistoryQuery(BaseModel):
             raise ValueError("Metric keys must not be repeated")
         return keys
 
-    @field_validator("start", "end", "before")
+    @field_validator("start", "end", "before", mode="before")
     @classmethod
-    def normalize_timestamps(cls, value: datetime | None) -> datetime | None:
-        if value is None:
+    def normalize_timestamps(cls, value: object) -> datetime | None:
+        timestamp = parse_iso8601_timestamp(value)
+        if timestamp is None:
             return None
-        if value.tzinfo is None or value.utcoffset() is None:
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
             raise ValueError("Timestamps must include Z or a numeric UTC offset")
-        return utc_naive(value)
+        try:
+            return utc_naive(timestamp)
+        except (OverflowError, ValueError):
+            raise ValueError("Timestamp is outside the supported UTC range") from None
 
     @model_validator(mode="after")
     def validate_window(self) -> MetricHistoryQuery:

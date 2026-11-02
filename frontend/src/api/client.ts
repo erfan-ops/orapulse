@@ -90,6 +90,90 @@ export interface MetricHistoryQuery {
   before_id?: string
 }
 
+export interface DiagnosticSnapshotQuery {
+  sampled_at?: string
+  run_id?: string
+  snapshot_count?: number
+  limit?: number
+  offset?: number
+}
+
+export type TopSqlSort = 'elapsed_time_us' | 'cpu_time_us' | 'buffer_gets' | 'executions'
+
+export interface SessionDiagnostic {
+  sid: number
+  username: string | null
+  status: string | null
+  program: string | null
+  machine: string | null
+  sql_id: string | null
+  event: string | null
+  wait_class: string | null
+  blocking_session: number | null
+  seconds_in_wait: number | null
+  sampled_at: string
+}
+
+export interface SessionSnapshotResponse {
+  database_id: string
+  sampled_at: string | null
+  run_id: string | null
+  snapshot_count: number | null
+  rows: SessionDiagnostic[]
+  offset: number
+  next_offset: number | null
+  has_more: boolean
+  row_count: number
+}
+
+export interface TablespaceObservation {
+  tablespace_name: string
+  used_bytes: string
+  capacity_bytes: string
+  temp_used_bytes: string | null
+  used_percent: number | null
+  sampled_at: string
+}
+
+export interface TablespaceSnapshotResponse {
+  database_id: string
+  sampled_at: string | null
+  run_id: string | null
+  snapshot_count: number | null
+  tablespaces: TablespaceObservation[]
+  offset: number
+  next_offset: number | null
+  has_more: boolean
+  row_count: number
+}
+
+export interface TopSqlObservation {
+  sql_id: string
+  elapsed_time_us: string | null
+  cpu_time_us: string | null
+  buffer_gets: string | null
+  executions: string | null
+  sampled_at: string
+}
+
+export interface TopSqlSnapshotResponse {
+  database_id: string
+  sampled_at: string | null
+  run_id: string | null
+  snapshot_count: number | null
+  sort_by: TopSqlSort
+  ranking_note: string
+  rows: TopSqlObservation[]
+  offset: number
+  next_offset: number | null
+  has_more: boolean
+  row_count: number
+}
+
+import { ApiError } from './errors'
+import { normalizeOverviewResponse } from './overview'
+import type { OverviewResponse } from './overview'
+
 const authenticationExpiryListeners = new Set<() => void>()
 let authenticationExpiryNotificationPending = false
 
@@ -131,17 +215,7 @@ if (configuredBase) {
   }
 }
 
-export class ApiError extends Error {
-  readonly status: number
-  readonly requestId: string | undefined
-
-  constructor(message: string, status: number, requestId?: string) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-    this.requestId = requestId
-  }
-}
+export { ApiError } from './errors'
 
 function isHealthResponse(body: unknown): body is HealthResponse {
   if (typeof body !== 'object' || body === null || !('status' in body) || !('checks' in body)) {
@@ -285,6 +359,8 @@ async function getHealth(path: '/health/live' | '/health/ready'): Promise<Health
 
 export const api = {
   getLiveness: (): Promise<HealthResponse> => getHealth('/health/live'),
+  getOverview: (): Promise<OverviewResponse> =>
+    request<unknown>('/api/v1/overview').then(normalizeOverviewResponse),
   getReadiness: (): Promise<HealthResponse> => getHealth('/health/ready'),
   getCurrentUser: (): Promise<AuthenticatedUser> => request('/api/v1/auth/me'),
   login: (username: string, password: string): Promise<AuthenticatedUser> =>
@@ -308,6 +384,54 @@ export const api = {
       `/api/v1/databases/${encodeURIComponent(databaseId)}/metrics?${params.toString()}`,
       signal ? { signal } : {},
     ).then(normalizeMetricHistoryResponse)
+  },
+  getSessions: (databaseId: string, query: DiagnosticSnapshotQuery = {}, signal?: AbortSignal): Promise<SessionSnapshotResponse> => {
+    const params = new URLSearchParams()
+    if (query.sampled_at !== undefined) params.set('sampled_at', query.sampled_at)
+    if (query.run_id !== undefined) params.set('run_id', query.run_id)
+    if (query.snapshot_count !== undefined) params.set('snapshot_count', String(query.snapshot_count))
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.offset !== undefined) params.set('offset', String(query.offset))
+    return request(`/api/v1/databases/${encodeURIComponent(databaseId)}/sessions?${params}`, signal ? { signal } : {})
+  },
+  getTablespaces: (databaseId: string, query: DiagnosticSnapshotQuery = {}, signal?: AbortSignal): Promise<TablespaceSnapshotResponse> => {
+    const params = new URLSearchParams()
+    if (query.sampled_at !== undefined) params.set('sampled_at', query.sampled_at)
+    if (query.run_id !== undefined) params.set('run_id', query.run_id)
+    if (query.snapshot_count !== undefined) params.set('snapshot_count', String(query.snapshot_count))
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.offset !== undefined) params.set('offset', String(query.offset))
+    return request(`/api/v1/databases/${encodeURIComponent(databaseId)}/tablespaces?${params}`, signal ? { signal } : {})
+  },
+  getTopSql: (databaseId: string, sortBy: TopSqlSort, query: DiagnosticSnapshotQuery = {}, signal?: AbortSignal): Promise<TopSqlSnapshotResponse> => {
+    const params = new URLSearchParams({ sort_by: sortBy })
+    if (query.sampled_at !== undefined) params.set('sampled_at', query.sampled_at)
+    if (query.run_id !== undefined) params.set('run_id', query.run_id)
+    if (query.snapshot_count !== undefined) params.set('snapshot_count', String(query.snapshot_count))
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.offset !== undefined) params.set('offset', String(query.offset))
+    return request(`/api/v1/databases/${encodeURIComponent(databaseId)}/top-sql?${params}`, signal ? { signal } : {})
+  },
+  getTablespaceHistory: (
+    databaseId: string,
+    query: { tablespace_name: string; from: string; to: string; limit?: number; after?: string; after_id?: string },
+    signal?: AbortSignal,
+  ): Promise<{
+    database_id: string
+    tablespace_name: string
+    start: string
+    end: string
+    points: TablespaceObservation[]
+    next_after: string | null
+    next_after_id: string | null
+    row_count: number
+    has_more: boolean
+  }> => {
+    const params = new URLSearchParams({ tablespace_name: query.tablespace_name, from: query.from, to: query.to })
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.after !== undefined) params.set('after', query.after)
+    if (query.after_id !== undefined) params.set('after_id', query.after_id)
+    return request(`/api/v1/databases/${encodeURIComponent(databaseId)}/tablespaces/history?${params}`, signal ? { signal } : {})
   },
   createTarget: (target: TargetInput, csrfToken: string): Promise<Target> =>
     request('/api/v1/databases', {

@@ -221,6 +221,8 @@ def test_query_schema_validates_catalog_offsets_windows_and_page_bounds() -> Non
         {"before": BASE},
         {"to": BASE + timedelta(days=31)},
         {"from": "2026-10-20T12:00:00", "to": BASE + timedelta(hours=1)},
+        {"from": "1700000000", "to": BASE + timedelta(hours=1)},
+        {"from": "0001-01-01T00:00:00+01:00", "to": BASE + timedelta(hours=1)},
     ):
         values: dict[str, object] = {
             "keys": ["host.cpu_percent"],
@@ -539,6 +541,7 @@ def test_history_api_rejects_invalid_inputs_and_missing_target(
     for suffix in (
         "keys=invalid.metric&from=2026-10-20T12:00:00Z&to=2026-10-20T13:00:00Z",
         "keys=host.cpu_percent&from=2026-10-20T12:00:00&to=2026-10-20T13:00:00Z",
+        "keys=host.cpu_percent&from=1700000000&to=2026-10-20T13:00:00Z",
         "keys=host.cpu_percent&from=2026-10-20T12:00:00Z&to=2026-12-01T12:00:00Z",
         valid + "&limit=999999",
         valid + "&interval=30&before=2026-10-20T12:30:00Z&before_id=" + "a" * 32,

@@ -28,7 +28,8 @@ describe('overview process readiness', () => {
     renderWithQuery(<OverviewPage onRefresh={() => undefined} />)
 
     await waitFor(() => expect(screen.getByText('Central application database is not configured')).toBeInTheDocument())
-    expect(screen.getByText('Target telemetry is not available here.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Administrator summary' })).toBeInTheDocument()
+    expect(screen.getByText(/Target registry, identity, and collection history are restricted/)).toBeInTheDocument()
     expect(screen.queryByText(/\b\d+(?:\.\d+)?%/)).not.toBeInTheDocument()
   })
 

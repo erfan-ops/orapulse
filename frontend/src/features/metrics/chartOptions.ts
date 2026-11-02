@@ -146,6 +146,98 @@ function validateSeries(series: readonly LineChartSeries[], unit: string): void 
   if (series.some((item) => item.unit !== unit)) throw new IncompatibleChartUnitsError()
 }
 
+export interface RankedBarOptionInput {
+  title: string
+  description: string
+  unit: string
+  rows: readonly { label: string; value: number | null }[]
+  theme: ChartTheme
+}
+
+export function buildRankedBarOption(input: RankedBarOptionInput) {
+  const dark = input.theme === 'dark'
+  const text = dark ? '#c3c2b7' : '#52514e'
+  const muted = dark ? '#898781' : '#898781'
+  const gridLine = dark ? '#2c2c2a' : '#e1e0d9'
+  const axis = dark ? '#383835' : '#c3c2b7'
+  const surface = dark ? '#12151d' : '#ffffff'
+  const color = CHART_PALETTES[input.theme][0] ?? '#3987e5'
+  const maximumLabel = input.rows.reduce((maximum, row) => Math.max(maximum, row.label.length), 0)
+  const left = Math.min(190, Math.max(92, maximumLabel * 7 + 18))
+
+  return {
+    animation: false,
+    backgroundColor: 'transparent',
+    aria: { enabled: true },
+    grid: { left, right: 20, top: 12, bottom: 38, containLabel: true },
+    tooltip: {
+      trigger: 'item',
+      renderMode: 'html',
+      confine: true,
+      backgroundColor: surface,
+      borderColor: dark ? '#343a49' : '#d9dbe6',
+      borderWidth: 1,
+      formatter: (params: unknown) => {
+        const item = Array.isArray(params) ? params[0] : params
+        const record = typeof item === 'object' && item !== null ? item as Record<string, unknown> : {}
+        const index = typeof record.dataIndex === 'number' ? record.dataIndex : -1
+        const row = input.rows[index]
+        const root = document.createElement('div')
+        root.className = 'metric-chart-tooltip'
+        const label = document.createElement('strong')
+        label.textContent = row?.label ?? 'Dimension unavailable'
+        root.append(label)
+        const value = document.createElement('div')
+        value.className = 'metric-chart-tooltip__row'
+        const formatted = row?.value === null || row?.value === undefined
+          ? 'Unavailable'
+          : formatMetricValue(row.value, input.unit)
+        value.textContent = formatted
+        root.append(value)
+        return root
+      },
+    },
+    xAxis: {
+      type: 'value',
+      name: axisUnit(input.unit),
+      nameLocation: 'end',
+      nameGap: 10,
+      nameTextStyle: { color: muted, fontSize: 10 },
+      axisLine: { lineStyle: { color: axis, width: 1 } },
+      axisTick: { show: false },
+      axisLabel: {
+        color: muted,
+        formatter: (value: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value),
+      },
+      splitLine: { show: true, lineStyle: { color: gridLine, width: 1 } },
+    },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: input.rows.map((row) => row.label),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: text, width: Math.max(72, left - 20), overflow: 'truncate', hideOverlap: true },
+      splitLine: { show: false },
+    },
+    series: [{
+      name: input.title,
+      type: 'bar',
+      barMaxWidth: 16,
+      barCategoryGap: '38%',
+      itemStyle: { color, borderRadius: [0, 4, 4, 0], borderColor: surface, borderWidth: 0 },
+      emphasis: { focus: 'self', itemStyle: { borderColor: surface, borderWidth: 2 } },
+      data: input.rows.map((row) => row.value === null ? null : scaleForChart(row.value, input.unit)),
+    }],
+    graphic: [{
+      type: 'text',
+      left: 8,
+      top: 0,
+      style: { text: input.description, fill: muted, fontSize: 10 },
+    }],
+  }
+}
+
 export function buildLineChartOption(input: LineChartOptionInput) {
   validateSeries(input.series, input.unit)
   const dark = input.theme === 'dark'

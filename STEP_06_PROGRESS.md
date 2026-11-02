@@ -1,137 +1,129 @@
 # Step 06 progress checkpoint
 
-**Checkpoint date:** 2026-11-02  
-**Status:** Corrective work in progress; do not treat Step 06 as complete.  
+**Last updated:** 2026-11-02  
+**Status:** In progress — not ready to commit as finished Step 06 and do not start Step 07.  
 **Branch:** `main`  
-**Working tree:** Contains pre-existing Step 06 changes and other modified files. Preserve all existing changes. No commits, PRs, Oracle connections, or migrations were made.
+**Working tree:** Contains existing Step 06 edits, including tracked modifications and untracked implementation files. Preserve them; do not reset, clean, or overwrite unrelated work.  
+**Operations:** No monitored Oracle targets or central schema were contacted in this continuation; no migrations, package installations, commits, or pushes were performed.
 
-## Step 06 objective
+## Objective and scope
 
-Implement an authenticated database metric-history dashboard using persisted API data. Keep bounded pagination, supported ranges, null/counter-gap behavior, Admin-only registry discovery/comparisons, stable chart identity, and truthful messaging for API-dependent features that are not implemented.
+Step 06 is the authenticated metric-history/dashboard work, including truthful handling of ranges, samples, missing data, comparisons, and chart accessibility. The current working tree also contains persisted overview and diagnostics work being carried as part of this Step 06 effort. Finish and validate the coherent current scope before moving to Step 07. Alert lifecycle work belongs to Step 07.
 
-## Progress already made
+## Progress already present in the working tree
 
-The dashboard slice and earlier initial tests exist in the working tree. During the corrective pass:
+### Metric history and dashboard
 
-- `frontend/src/api/client.ts`
-  - `MetricHistoryPoint.raw_value` accepts `number | string | null`.
-  - Added a history response normalization boundary for finite Decimal JSON strings; display `value` strings convert to finite numbers, nulls remain null, malformed/non-finite values are rejected, and raw Decimal strings are preserved losslessly.
-  - Last observed code (from the text supplied in the interrupted context) correctly preserves a raw decimal string without converting it to a JS number. Verify it remains this way.
-- `frontend/src/api/metricHistory.test.ts`
-  - Added test cases for Decimal strings, nulls, exact raw counter preservation, and rejecting `NaN` strings.
-- `frontend/src/app/App.tsx`
-  - Tracks authenticated principal and clears selected/comparison state and protected `targets` / `metric-history` query caches after principal or role transitions. This has not yet been covered by a shell-level transition test.
-  - Shell selection path limits comparisons to two additional targets.
-- `frontend/src/features/metrics/DatabaseDashboardPage.tsx`
-  - Registry names are used only for Admins; Viewer comparisons are synchronously suppressed.
-  - Uses stable palette mapping from all registered target IDs, with selected-only fallback if registry/colors cannot support a comparison.
-  - Avoids chart option construction when units are incompatible and surfaces an error rather than throwing.
-  - **Refresh was changed** to compute fresh range bounds on click; it updates `rangeEnd` if the minute bucket advances, and explicitly refetches current query results if the bucket remains the same.
-  - Adds the palette limitation message in chart subtitles as well as a dashboard notice.
-- `frontend/src/features/databases/DatabaseScope.tsx`
-  - Comparison candidates are restricted to the first three stable registered IDs and two extra targets maximum.
-  - Filters duplicate IDs, current primary, disabled IDs, and IDs outside the palette. An unsupported primary clears/disables comparisons with a status explanation. Toggle handler also enforces these rules.
-- Chart / data-table code
-  - Three-color chart palettes and three fixed identity slots (no cycling); line patterns, end labels, legend, and accessible table alternative are present.
-  - Visible “Show data table” control available for charts with observations.
-- Tests
-  - Viewer direct-history route test exists and checks no Admin registry call.
-  - Selector tests updated for a primary target exclusion, two comparison targets, disabled/unavailable slots, and filtering stale/duplicate/overflow state.
-  - Dashboard tests added for Refresh bounds, decimal-normalized values reaching cards, incompatible units, cached Admin labels not appearing for Viewers, and unsupported-primary/palette behavior.
+- History API/client work includes bounded, paged metric history and normalization of numeric Decimal JSON strings for display. Preserve lossless `raw_value` strings; nulls remain null and malformed/non-finite values must not be accepted as observations.
+- Supported ranges are 15 minutes, 1 hour, and 6 hours. Longer ranges remain unavailable until safe full-window aggregation exists.
+- Metric history is available by known database ID to an authenticated Viewer; database discovery and comparisons are Admin-only.
+- Comparison design is limited to three total targets: the selected target plus at most two comparisons. Stable target identity/palette slots are used; colors must not cycle. Unsupported or overflow targets must not result in unbounded requests.
+- Refresh behavior recalculates the range end when the minute bucket advances and explicitly refetches when it does not.
+- Charts have visible labels/units, a legend and accessible data-table alternative. Do not compare incompatible units on one axis or turn missing observations into zeroes.
+- Authentication/role transitions clear protected target/history caches and comparison state. The Admin-to-Viewer transition behavior still needs current-tree test coverage and race review.
 
-## Most recent verification
+### Strict timestamps and diagnostic snapshots
 
-A focused test run was attempted with:
+- `backend/src/orapulse/core/time.py` contains a strict ISO-8601 parser requiring `Z` or an explicit numeric offset for timestamp strings; aware timestamps are normalized to UTC-naive persistence instants. Naive and invalid timestamps are rejected.
+- Metric-history route timestamp inputs are strings so FastAPI cannot first coerce numeric-looking values into Unix timestamps. Schema validation returns controlled validation errors.
+- Diagnostic session, tablespace, and Top-SQL continuation requests carry the original `snapshot_count`. Continuations are pinned to the original run/timestamp and detect missing or partially retained rows.
+- Frontend diagnostic client types and query serialization include the snapshot count.
+- Top-SQL remains a bounded candidate set. Do not return SQL text or bind values. Continuation pages require an explicit `sort_by`, but that does **not** currently bind it to the first page’s sort; see pending work.
 
-```powershell
-npm --prefix frontend test -- src/api/metricHistory.test.ts src/features/databases/DatabaseScope.test.tsx src/features/metrics/DatabaseDashboardPage.test.tsx src/features/metrics/chartOptions.test.ts src/features/metrics/metricHistory.test.ts src/features/metrics/MetricHistoryChart.test.tsx src/app/navigation.test.tsx
-```
+### Overview and diagnostics — incomplete refactor
 
-Result at checkpoint: **6 test files passed; `DatabaseDashboardPage.test.tsx` had 2 failing tests; 41 of 43 tests passed.** The selector/API/chart/navigation focused tests were passing at that point.
+- New backend overview and diagnostics API/repository/service/schema files and frontend overview files are present in the working tree.
+- `backend/src/orapulse/repositories/overview.py` counts registered and enabled targets separately. It selects up to 64 enabled target IDs in ID order (the collector cohort), then orders those cards for display by name. Its current `has_more_targets` means more enabled targets exist beyond the cohort, while `total_targets` means all registered targets, including disabled ones. Rename/define these semantics in one consistent API contract.
+- The repository currently also returns latest run per target and maximum last-success across groups. Those target-wide summaries can conceal failure in one collection group when another group succeeds.
+- `backend/src/orapulse/schemas/overview.py` now requires `collection_groups` on each target and defines per-group run/schedule fields, but `OverviewResponse` still has the old `stale_after_seconds`, `total_targets`, `included_targets`, and `has_more_targets` as well as overlapping enabled-count fields.
+- The overview service/API and frontend DTO/UI have not yet been reconciled with that schema/repository change. The service still uses fixed 180-second target-wide freshness and constructs the former response shape. The frontend and tests also still contain old target-level latest-run fields. Current working-tree overview behavior may fail response construction or type/tests; fix this before validation.
+- A recent exact-string edit attempt in `backend/src/orapulse/repositories/overview.py` was rejected because the target text did not match; it made no source change. Read current file contents before editing.
 
-Remaining failures:
+## Most recent known verification
 
-1. **Refresh test fake clock setup.** The intended first bound was `2026-10-30T12:00:00.000Z`, but Vitest returned actual wall-clock time (`2026-11-01T22:23:00.000Z` at test run). The latest edit enabled `vi.useFakeTimers()` / `vi.setSystemTime(initialEnd)` inside that test, but that edit has not been rerun. Check if fake timers now freeze React Query/RTL timers; prefer a stable test setup that freezes only `Date` or use `vi.setSystemTime` consistently. Cleanup currently calls `vi.restoreAllMocks()` and `vi.unstubAllGlobals()`, but not explicitly `vi.useRealTimers()`; add safe timer cleanup if needed.
-2. **Unsupported Admin primary test uses `db-d` for the unsupported primary** after an edit, while its registered targets are now `[db-d, db-a, db-b, db-c, db-d?]`? Read the actual current test: the primary was changed from `db-z` to `db-d` to try to place it outside the first three sorted IDs, but the existing “fifth” target also has `db-d`. That duplicates ID and is likely wrong. Use unique IDs and stable sorted order, e.g. registered IDs `db-a`, `db-b`, `db-c`, `db-d`, `db-z`; primary `db-z` then has no palette slot. Ensure viewer/request expectations align. Test currently has an unused `rerender` segment attempting overflow; turn this into assertions that the excess ID is not requested / that only a valid palette set is compared, or remove incomplete rerender code and add a separate clear case.
-3. The same test used `getByText(/outside .../)` but the message appears both in the dashboard notice and chart subtitle; it was changed to `getAllByText`, but this wasn’t rerun after the latest test corrections.
+These checks completed **before the latest partial overview refactor** and are historical evidence only; they do not validate the present working tree:
 
-No test command has completed successfully since the latest code/test edits. A frontend production build was then run and **passed** after three TypeScript-only test fixes: optional chaining in the chart test, typing the wire fixture as unknown-to-response in the dashboard test, and adding the missing optional `initialEnd` harness property. Build output: 2,732 modules transformed; JS bundle 1,511.53 kB minified / 494.10 kB gzip; Vite warns that a chunk exceeds 500 kB. This build pass does not verify tests or real browser rendering.
+- Focused backend metric-history/diagnostics tests: **16 passed**.
+- Full backend suite: **81 passed, 1 skipped**.
+- Backend Ruff lint/format checks and `ty check`: passed.
+- Frontend API client continuation tests: **4 passed**.
+- Full frontend suite: **17 test files, 75 tests passed**.
+- Frontend typecheck: passed.
+- Frontend lint: passed with three `react-refresh/only-export-components` warnings in `TimeRangeSelector.tsx`, `OverviewTargetsTable.tsx`, and `ThemeProvider.tsx`.
+- Frontend production build: passed; Vite warned that the JavaScript bundle exceeded 500 kB (1,551.81 kB minified / 502.98 kB gzip).
+- No backend or frontend checks have been run since the current partial overview schema/repository edits. Re-run all checks after the code is reconciled.
 
-## Remaining work — next session
+## Next-session work plan
 
-### A. Repair tests and finish correctness checks
+### 1. Establish current state and preserve the working tree
 
-1. Read the current state of:
-   - `frontend/src/features/metrics/DatabaseDashboardPage.test.tsx`
-   - `frontend/src/features/databases/DatabaseScope.test.tsx`
-   - `frontend/src/features/metrics/DatabaseDashboardPage.tsx`
-   - `frontend/src/features/databases/DatabaseScope.tsx`
-   - `frontend/src/api/client.ts`
-2. Repair the two dashboard test failures described above and remove any unnecessary test harness code.
-3. Add a navigation/App test of Admin-to-Viewer or sign-out/session expiry with selected comparisons and warmed `targets`/history cache. Verify protected cache and comparison state are cleared and Viewer history issues only for the known primary target. App code currently uses a `useEffect` to clear the caches; verify transition ordering does not issue a Viewer comparison request before that effect.
-4. Verify unit mismatch safely avoids building the chart and gives the expected per-chart error.
-5. Test registry unavailable fallback, palette overflow (no color cycling or unbounded target requests), eligible comparison selection, current-primary behavior, and direct known-ID access.
-6. Keep test fixtures semantically valid (unique IDs, compatible history metadata).
-7. Check Refresh retains complete-range/error behavior when bounds advance and explicitly refetches when unchanged.
+- Run `git status --short` and inspect the latest diffs. Do not discard or reset anything.
+- Read the current overview repository, schema, service, API, frontend DTO/components, and tests before making changes. Check current collection models/scheduler configuration to understand persisted per-group cadence and run state.
+- Do not connect to the central schema or monitored Oracle targets. Do not run migrations, install packages, commit, or push.
 
-### B. Validate palette
+### 2. Reconcile the overview contract end to end
 
-Rerun the Data Visualization skill’s validator with `--pairs all` for these final palettes on their true chart surfaces, after verifying palettes have not changed:
+- Pick one explicit count contract and use it consistently in schema, service, API, frontend and tests. Distinguish at least: all registered targets, enabled targets, and targets included in the bounded 64-target collector cohort. Define the `has_more` flag against the matching count. Avoid duplicative/conflicting legacy and new fields.
+- Ensure status totals describe only the population actually examined. Do not append `+` to cohort status counts in a way that implies unknown targets have that status; label the cohort/cap clearly.
+- Return and render collection-group outcomes independently. A success in one group must not mask a failure in another. Use persisted schedule interval/state for freshness where possible; do not assume a universal 180-second threshold. Account for scheduler jitter and collection duration, and avoid treating `interval=0` on a history query as collector cadence.
+- Keep collector-worker health unavailable unless persisted worker-health data exists; do not infer it from database collection results.
+- Render each overview metric’s sample time and quality. Explain partial group collection and distinguish unavailable/baseline/reset/invalid values from observed zero.
+- Update backend overview tests for group-specific success/failure, partial runs, configured cadence/freshness, enabled/disabled targets, the 64-target cap, and correct count semantics. Update frontend fixtures/tests to the new contract.
 
-- Light: `#2a78d6,#eda100,#e87ba4` on `#ffffff`
-- Dark: `#3987e5,#c98500,#d55181` on `#12151d`
+### 3. Finish metric-history freshness and pagination semantics
 
-Preserve visible labels and the sortable table due to the known light-mode contrast WARNs. If the validator invocation needs file paths, consult the dataviz skill instructions already present earlier in session/context; do not replace it with a visual guess.
+- A fresh sample in a different wait class/tablespace must not make the selected dimension appear fresh. Calculate freshness for the selected series/dimension.
+- Comparison freshness must account for every selected target, including targets with no observations; do not silently drop them from freshness calculations.
+- Remove or qualify hardcoded freshness/gap thresholds if they are not based on configured collection metadata.
+- Keep synthetic null/gap markers out of persisted-sample tables. Describe them as inferred visual gaps, not as persisted failed collection events or proof of outage.
+- Add the missing HTTP-boundary numeric `before` timestamp rejection test if it is still absent. Confirm valid `Z` and numeric-offset inputs and strict rejection at schema and HTTP boundaries across metric history, snapshots, and tablespace history.
+- Decide and enforce Top-SQL continuation sort stability. Current validation only requires an explicit continuation `sort_by`; a test currently permits changing sort between pages. Either bind the continuation to the original sort or explicitly define/test safe behavior that does not claim stable pagination across sort changes.
 
-### C. Docs (only after code/check results are verified)
+### 4. Update documentation after behavior is verified
 
-Update these files to match the verified behavior:
+Reconcile the implementation and docs with the actual completed behavior:
 
-- `docs/metrics.md`
-  - Comparison cap is **3 total targets**, selected target plus at most **2** comparisons.
-  - Only first three stable sorted registered target IDs have palette slots; comparisons require enabled, palette-eligible IDs; no color cycling; unsupported primary displays alone.
-  - Supported history ranges are **15m, 1h, 6h**; up to 5 pages of 2,000 raw observations per target/request; report incomplete pagination instead of partial history.
-  - Viewer known-ID detail route allowed; Viewer cannot discover registry or compare; numeric Decimal values normalized for display and `raw_value` kept exact; Refresh advances relative window.
-  - Keep all unimplemented API-dependent pages/features clearly marked.
-- `docs/implementation-plan.md`
-  - Replace Step 6 future-work statements where now implemented, but state Step 06 is **partial** and record actual verification outcomes, warnings, bundle size, and visual review limitation.
-- `ai-docs/README.md`
-  - Update maintainer map for dashboard route, API history normalizer, Admin comparison scope, relevant files, and verification only once tested.
+- `STEP_06_PROGRESS.md` — update this checkpoint and mark complete only after every gate below is met.
+- `docs/metrics.md` — ranges, page limits, incomplete pagination, raw Decimal handling, Viewer/Admin access, comparison cap/palette eligibility, gap and freshness semantics, and overview/diagnostics behavior.
+- `docs/implementation-plan.md` — replace completed work accurately; retain Step 06 as partial until all remaining checks and visual review are done.
+- `ai-docs/README.md` — update the maintainer map only after the final file/API ownership is verified.
 
-### D. Full frontend verification
+### 5. Run checks on the final current tree
 
-From repository root or equivalent:
+Do not install frontend packages. Run the existing project checks from the appropriate directories, including:
 
 ```powershell
-npm --prefix frontend test
-npm --prefix frontend run typecheck
-npm --prefix frontend run lint
-npm --prefix frontend run build
+Set-Location backend
+uv run pytest
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run ty check
+
+Set-Location ..
+ npm --prefix frontend test
+ npm --prefix frontend run typecheck
+ npm --prefix frontend run lint
+ npm --prefix frontend run build
  git diff --check
 ```
 
-Run and report each result accurately. Earlier pre-corrective verification (not current-tree verification) reported 16 test files / 59 passed, typecheck passed, lint with two known `react-refresh/only-export-components` warnings (`TimeRangeSelector.tsx`, `ThemeProvider.tsx`), and build passed with Vite’s approximately 1.51 MB minified JS chunk warning. Re-run everything before citing it. `git diff --check` previously passed with LF/CRLF conversion notices.
+Capture and report actual results, including skipped tests, lint warnings, and build warnings. Fix regressions and rerun affected checks; the historical results above are not substitutes.
 
-### E. Visual review and boundaries
+### 6. Complete visual-review gates
 
-- Authenticated desktop/phone chart visual inspection has not been verified. Earlier browser attempt only reached sign-in because no authenticated API/session was available. Do not use a denied browser-debugging route or claim visual review.
-- Do not connect to Oracle, apply migrations, commit, or create a PR.
-- Preserve existing unrelated modified working-tree files, including the original Step 06 work.
-- Step 06 remains explicitly partial; overview/fleet summary, longer windows, alerts/diagnostics, authenticated visual review, and deployment/live database validation remain outstanding.
+- Run the dataviz skill’s prescribed palette validator with `--pairs all` on the actual chart surfaces, after confirming the palette has not changed:
+  - Light: `#2a78d6,#eda100,#e87ba4` on `#ffffff`
+  - Dark: `#3987e5,#c98500,#d55181` on `#12151d`
+- Perform authenticated desktop and phone-width visual inspection of the rendered dashboard/charts if the approved environment makes that possible. Earlier browser review only reached sign-in without an authenticated API/session. Do not claim visual inspection unless it actually happens. Record any access blocker and leave the gate open if inspection cannot be performed.
 
-## Files known modified at original checkpoint
+## Step 06 completion gate
 
-Initial Git snapshot already had modified files:
+Do not mark Step 06 complete or proceed to Step 07 until the overview contract is coherent, relevant chart/freshness and pagination issues are fixed, docs match verified behavior, full current-tree checks pass, palette validation is recorded, and authenticated desktop/phone visual review is complete or its blocker is explicitly escalated to the user. Live database/deployment validation remains out of scope without explicit authorization.
 
-- `docs/metrics.md`
-- `frontend/src/api/client.ts`
-- `frontend/src/api/metricHistory.test.ts`
-- `frontend/src/app/App.tsx`
-- `frontend/src/app/navigation.test.tsx`
-- `frontend/src/components/TimeRangeSelector.tsx`
-- `frontend/src/components/components.test.tsx`
-- `frontend/src/features/databases/DatabaseScope.test.tsx`
-- `frontend/src/features/databases/DatabaseScope.tsx`
-- `frontend/src/styles/global.css`
+## Working-tree snapshot at the start of this continuation
 
-Other Step 06 files may also be untracked/modified (including `DatabaseDashboardPage`, its tests, `metricHistory`, `chartOptions`, `MetricHistoryChart`, and the query hook). Confirm with `git status`; do not reset or discard anything.
+The following snapshot was supplied at session start; it may be stale when this file is next read. Preserve changes and re-check with `git status --short`.
+
+**Modified:** `backend/pyproject.toml`; `backend/src/orapulse/api/metrics.py`; `backend/src/orapulse/core/time.py`; `backend/src/orapulse/main.py`; `backend/src/orapulse/schemas/metrics.py`; `backend/tests/test_metric_history.py`; `docs/implementation-plan.md`; `docs/metrics.md`; `frontend/src/api/client.test.ts`; `frontend/src/api/client.ts`; `frontend/src/app/App.tsx`; `frontend/src/app/navigation.test.tsx`; `frontend/src/features/metrics/DatabaseDashboardPage.test.tsx`; `frontend/src/features/metrics/DatabaseDashboardPage.tsx`; `frontend/src/features/metrics/chartOptions.ts`; `frontend/src/features/overview/useHealth.test.tsx`; `frontend/src/pages/OverviewPage.tsx`; `frontend/src/styles/global.css`.
+
+**Untracked:** `backend/src/orapulse/api/diagnostics.py`; `backend/src/orapulse/api/overview.py`; `backend/src/orapulse/repositories/diagnostics.py`; `backend/src/orapulse/repositories/overview.py`; `backend/src/orapulse/schemas/diagnostics.py`; `backend/src/orapulse/schemas/overview.py`; `backend/src/orapulse/services/diagnostics.py`; `backend/src/orapulse/services/overview.py`; `backend/tests/test_diagnostics_api.py`; `backend/tests/test_overview_api.py`; `frontend/src/api/errors.ts`; `frontend/src/api/overview.ts`; `frontend/src/features/metrics/OperationalInsights.tsx`; `frontend/src/features/metrics/RankedMetricChart.tsx`; `frontend/src/features/overview/OverviewTargetsTable.tsx`; `frontend/src/features/overview/useOverview.ts`; `frontend/src/pages/OverviewPage.test.tsx`.

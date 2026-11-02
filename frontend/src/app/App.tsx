@@ -95,8 +95,12 @@ function Shell() {
       setSelectedDatabaseId('')
       setComparisonIds([])
       void queryClient.cancelQueries({ queryKey: ['metric-history'] })
+      void queryClient.cancelQueries({ queryKey: ['overview'] })
+      void queryClient.cancelQueries({ queryKey: ['diagnostics'] })
       queryClient.removeQueries({ queryKey: ['metric-history'] })
       queryClient.removeQueries({ queryKey: ['targets'] })
+      queryClient.removeQueries({ queryKey: ['overview'] })
+      queryClient.removeQueries({ queryKey: ['diagnostics'] })
     }
     previousPrincipal.current = principal
   }, [auth.loading, auth.user, queryClient])
@@ -114,6 +118,8 @@ function Shell() {
     void queryClient.invalidateQueries({ queryKey: ['health'] })
     void queryClient.invalidateQueries({ queryKey: ['targets'] })
     void queryClient.invalidateQueries({ queryKey: ['metric-history'] })
+    void queryClient.invalidateQueries({ queryKey: ['overview'] })
+    void queryClient.invalidateQueries({ queryKey: ['diagnostics'] })
   }, [queryClient])
   const handleDashboardDatabaseSelect = useCallback((databaseId: string) => {
     setSelectedDatabaseId(databaseId)
@@ -198,7 +204,7 @@ function Shell() {
             <Route path="/databases/:databaseId" element={auth.loading ? <SessionCheck /> : auth.user ? <DatabaseDashboardPage comparisonIds={comparisonIds} onDatabaseSelect={handleDashboardDatabaseSelect} /> : <SignInRedirect />} />
             <Route path="*" element={<div className="not-found"><h1>Page not found.</h1><Link to="/">Back to overview <ArrowUpRight size={15} /></Link></div>} />
           </Routes>
-          <footer className="page-footer"><span>ORAPULSE · ORACLE OBSERVABILITY</span><span>Target health and collector freshness are not yet exposed by the API.</span></footer>
+          <footer className="page-footer"><span>ORAPULSE · ORACLE OBSERVABILITY</span><span>Live target connectivity and collector-worker status are not exposed by this API.</span></footer>
         </div>
       </main>
     </div>

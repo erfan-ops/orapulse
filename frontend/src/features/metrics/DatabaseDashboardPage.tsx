@@ -15,11 +15,14 @@ import type { ChartTheme, LineChartSeries } from './chartOptions'
 import { createStableTargetColorMap, DASHBOARD_RANGES, HistoryPageLimitError, HistoryPaginationError, historyRangeBounds, latestPoint } from './metricHistory'
 import type { DashboardRange } from './metricHistory'
 import { MetricHistoryChart } from './MetricHistoryChart'
+import { OperationalInsights } from './OperationalInsights'
 import { useMetricHistoryQueries } from './useMetricHistory'
 
 const BASE_METRIC_KEYS = [
   'host.cpu_percent',
   'sessions.active',
+  'sessions.inactive',
+  'sessions.other',
   'memory.sga_bytes',
   'memory.pga_allocated_bytes',
   'memory.pga_inuse_bytes',
@@ -33,6 +36,8 @@ const BASE_METRIC_KEYS = [
 const METRIC_UNITS: Record<(typeof BASE_METRIC_KEYS)[number], string> = {
   'host.cpu_percent': 'percent',
   'sessions.active': 'sessions',
+  'sessions.inactive': 'sessions',
+  'sessions.other': 'sessions',
   'memory.sga_bytes': 'bytes',
   'memory.pga_allocated_bytes': 'bytes',
   'memory.pga_inuse_bytes': 'bytes',
@@ -54,6 +59,8 @@ const WORKLOAD_OPTIONS: { key: (typeof BASE_METRIC_KEYS)[number]; label: string 
 const METRIC_STALE_AFTER: Record<(typeof BASE_METRIC_KEYS)[number], number> = {
   'host.cpu_percent': 90_000,
   'sessions.active': 60_000,
+  'sessions.inactive': 60_000,
+  'sessions.other': 60_000,
   'memory.sga_bytes': 180_000,
   'memory.pga_allocated_bytes': 180_000,
   'memory.pga_inuse_bytes': 180_000,
@@ -220,11 +227,15 @@ export function DatabaseDashboardPage({ comparisonIds = [], onDatabaseSelect }: 
   const palette = CHART_PALETTES[theme as ChartTheme]
   const colorMap = useMemo(() => createStableTargetColorMap(registryIds, palette), [palette, registryIds])
   const comparisonPaletteReady = user?.role === 'admin' && targetsQuery.isSuccess
-  const effectiveComparisonIds = user?.role === 'admin' ? comparisonIds : []
   const requestedTargetIds = useMemo(() => [
-    ...new Set([databaseId, ...effectiveComparisonIds.filter((id) => id && id !== databaseId).slice(0, 2)]),
-  ].filter(Boolean), [databaseId, effectiveComparisonIds])
-  const primaryHasPaletteColor = comparisonPaletteReady && colorMap.get(databaseId) !== null
+    ...new Set([
+      databaseId,
+      ...(user?.role === 'admin'
+        ? comparisonIds.filter((id) => id && id !== databaseId).slice(0, 2)
+        : []),
+    ]),
+  ].filter(Boolean), [comparisonIds, databaseId, user?.role])
+  const primaryHasPaletteColor = comparisonPaletteReady && colorMap.get(databaseId) != null
   const paletteOverflow = requestedTargetIds.length > 1 && (
     !comparisonPaletteReady
     || !primaryHasPaletteColor
@@ -383,6 +394,7 @@ export function DatabaseDashboardPage({ comparisonIds = [], onDatabaseSelect }: 
       </div>
 
       {paletteWarning && <div className="metric-dashboard__notice" role="status">{paletteWarning}</div>}
+      <p className="metric-dashboard__scope-note">Every panel reads persisted observations for <strong>{chartTargetIds.length} selected database{chartTargetIds.length === 1 ? '' : 's'}</strong>. Status and target filtering are not applied on this detail page.</p>
       {user?.role === 'admin' && targetsQuery.isError && comparisonIds.length > 0 && (
         <div className="metric-dashboard__notice" role="status">The target registry could not confirm comparison labels. History remains identified by the selected database scope.</div>
       )}
@@ -420,6 +432,17 @@ export function DatabaseDashboardPage({ comparisonIds = [], onDatabaseSelect }: 
         </div>
       </section>
 
+      <section className="metric-dashboard__section" aria-labelledby="metric-dashboard-sessions-title">
+        <header className="metric-dashboard__section-heading">
+          <div><p className="eyebrow">SESSIONS</p><h2 id="metric-dashboard-sessions-title">Session state counts</h2><p>Active, inactive, and other user-session counts are sampled independently and are not a session limit.</p></div>
+        </header>
+        <div className="metric-dashboard__charts metric-dashboard__charts--three">
+          {makeChart('sessions.active', 'Active sessions', 'Active user-session count at each collection time.')}
+          {makeChart('sessions.inactive', 'Inactive sessions', 'Inactive user-session count at each collection time.')}
+          {makeChart('sessions.other', 'Other session states', 'Other user-session count at each collection time.')}
+        </div>
+      </section>
+
       <section className="metric-dashboard__section" aria-labelledby="metric-dashboard-memory-title">
         <header className="metric-dashboard__section-heading">
           <div><p className="eyebrow">MEMORY</p><h2 id="metric-dashboard-memory-title">Memory history</h2><p>SGA and PGA measurements remain separate; allocated and in-use PGA are not summed.</p></div>
@@ -431,9 +454,18 @@ export function DatabaseDashboardPage({ comparisonIds = [], onDatabaseSelect }: 
         </div>
       </section>
 
+      <OperationalInsights
+        databaseId={databaseId}
+        primaryName={primaryName}
+        from={bounds.from}
+        to={bounds.to}
+        durationMilliseconds={durationMilliseconds}
+        theme={theme}
+      />
+
       <aside className="metric-dashboard__footnote" aria-label="Metric history limitations">
         <strong>History coverage</strong>
-        <span>Only persisted metric samples are shown. Fleet health, collector status, alerts, tablespace details, and SQL/session diagnostics are not exposed by the current read APIs. Longer history ranges remain disabled until the API can aggregate the complete window without returning partial data.</span>
+        <span>Only persisted central-store observations are shown. Fleet health and collection failures appear on the Admin overview; live target connectivity, collector-process status, and an alert lifecycle are not exposed. Wait classes, tablespace/temporary use, bounded SQL-ID rates, and Admin-only sampled sessions are included where persisted data is available. Longer history ranges remain disabled until the API can aggregate the complete window without returning partial data.</span>
       </aside>
     </div>
   )
