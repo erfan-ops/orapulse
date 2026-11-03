@@ -32,7 +32,7 @@ interface MetricRankingChartProps {
   error: { title: string; description: string } | null
   stale: boolean
   freshnessTime: string | null
-  freshnessStaleAfterMs: number
+  freshnessStaleAfterMs?: number
   onRetry: () => void
 }
 
@@ -134,6 +134,6 @@ export function RankedMetricChart({
         ? 'Samples exist, but the latest values are unavailable or counter baselines. They are not displayed as zero.'
         : 'The selected database has no persisted observations for this metric and time window.'}
     </StatusState>}
-    {freshnessTime && <p className="metric-ranking-chart__freshness">Latest observation: {formatLocalTimestamp(freshnessTime, durationMilliseconds)} local time. Expected collection interval: {Math.round(freshnessStaleAfterMs / 1000)} seconds.</p>}
+    {freshnessTime && <p className="metric-ranking-chart__freshness">Latest observation: {formatLocalTimestamp(freshnessTime, durationMilliseconds)} local time.{freshnessStaleAfterMs !== undefined ? ` Freshness threshold: ${Math.round(freshnessStaleAfterMs / 1000)} seconds.` : ''}</p>}
   </ChartPanel>
 }

@@ -20,7 +20,7 @@ const admin = { authenticated: true as const, username: 'operator', role: 'admin
 function metric(key: string, unit: string, value: number | null, sampledAt = '2026-10-30T11:59:00Z') {
   const kind = unit === 'percent' || unit === 'sessions' || unit === 'bytes' ? 'gauge' as const : 'counter' as const
   return {
-    key, dimension: null, unit, kind,
+    key, dimension: null, unit, kind, expected_interval_seconds: 20,
     points: [{ sampled_at: sampledAt, value, raw_value: value, unit, raw_unit: unit, kind, quality: value === null ? 'baseline' : 'observed', dimension: null }],
   }
 }
@@ -64,6 +64,7 @@ function renderDashboard({
     sampled_at: null,
     run_id: null,
     snapshot_count: null,
+    expected_interval_seconds: 15,
     rows: [],
     offset: 0,
     next_offset: null,
@@ -103,19 +104,19 @@ describe('database metric dashboard', () => {
   it('requests waits, storage, and SQL rates while rendering their distinct units and scope notes', async () => {
     const responseFor = (id: string, query: MetricHistoryQuery): MetricHistoryResponse => {
       if (query.keys.includes('waits.time_waited')) return history(id, { series: [{
-        key: 'waits.time_waited', dimension: 'User I/O', unit: 'centiseconds_per_second', kind: 'counter',
+        key: 'waits.time_waited', dimension: 'User I/O', unit: 'centiseconds_per_second', kind: 'counter', expected_interval_seconds: 45,
         points: [{ sampled_at: query.to, value: 5, raw_value: '1200', unit: 'centiseconds_per_second', raw_unit: 'centiseconds', kind: 'counter', quality: 'valid', dimension: 'User I/O' }],
       }] })
       if (query.keys.includes('storage.tablespace_used_bytes')) return history(id, { series: [
-        { key: 'storage.tablespace_used_bytes', dimension: 'USERS', unit: 'bytes', kind: 'gauge', points: [{ sampled_at: query.to, value: 50 * 1024 ** 3, raw_value: '53687091200', unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: 'USERS' }] },
-        { key: 'storage.tablespace_capacity_bytes', dimension: 'USERS', unit: 'bytes', kind: 'gauge', points: [{ sampled_at: query.to, value: 100 * 1024 ** 3, raw_value: '107374182400', unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: 'USERS' }] },
+        { key: 'storage.tablespace_used_bytes', dimension: 'USERS', unit: 'bytes', kind: 'gauge', expected_interval_seconds: 300, points: [{ sampled_at: query.to, value: 50 * 1024 ** 3, raw_value: '53687091200', unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: 'USERS' }] },
+        { key: 'storage.tablespace_capacity_bytes', dimension: 'USERS', unit: 'bytes', kind: 'gauge', expected_interval_seconds: 300, points: [{ sampled_at: query.to, value: 100 * 1024 ** 3, raw_value: '107374182400', unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: 'USERS' }] },
       ] })
       if (query.keys.includes('storage.temp_used_bytes')) return history(id, { series: [{
-        key: 'storage.temp_used_bytes', dimension: 'TEMP', unit: 'bytes', kind: 'gauge',
+        key: 'storage.temp_used_bytes', dimension: 'TEMP', unit: 'bytes', kind: 'gauge', expected_interval_seconds: 300,
         points: [{ sampled_at: query.to, value: 10 * 1024 ** 3, raw_value: '10737418240', unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: 'TEMP' }],
       }] })
       if (query.keys.includes('top_sql.elapsed_time_us')) return history(id, { series: [{
-        key: 'top_sql.elapsed_time_us', dimension: 'abc123', unit: 'microseconds_per_second', kind: 'counter',
+        key: 'top_sql.elapsed_time_us', dimension: 'abc123', unit: 'microseconds_per_second', kind: 'counter', expected_interval_seconds: 60,
         points: [{ sampled_at: query.to, value: 12_000, raw_value: '1200000', unit: 'microseconds_per_second', raw_unit: 'microseconds', kind: 'counter', quality: 'valid', dimension: 'abc123' }],
       }] })
       return history(id)

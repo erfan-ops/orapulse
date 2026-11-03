@@ -14,7 +14,8 @@ from orapulse.models.collection import (
     DatabaseIdentity,
     MetricSample,
 )
-from orapulse.models.target import MonitoredTarget
+from orapulse.models.target import ENABLED_TARGET, MonitoredTarget
+from orapulse.oracle.metrics import MetricGroup
 
 OVERVIEW_METRIC_KEYS = (
     "host.cpu_percent",
@@ -22,22 +23,22 @@ OVERVIEW_METRIC_KEYS = (
     "workload.logical_reads",
     "memory.sga_bytes",
 )
+OVERVIEW_GROUP_ORDER = tuple(group.value for group in MetricGroup)
 
 
 @dataclass(frozen=True, slots=True)
 class OverviewData:
     """A bounded snapshot of the collector's eligible target cohort and persisted state."""
 
-    total_targets: int
+    registered_targets: int
     enabled_targets: int
     targets: tuple[MonitoredTarget, ...]
     has_more_targets: bool
     identities: dict[str, DatabaseIdentity]
     latest_metrics: dict[str, tuple[MetricSample, ...]]
     last_sample_at: dict[str, datetime]
-    latest_runs: dict[str, CollectionRun]
+    latest_runs_by_group: dict[tuple[str, str], CollectionRun]
     schedules: dict[str, tuple[CollectionSchedule, ...]]
-    last_success_at: dict[str, datetime]
     recent_failures: tuple[tuple[CollectionRun, str], ...]
     has_more_failures: bool
 
@@ -45,7 +46,6 @@ class OverviewData:
 class OverviewRepository:
     """Read a bounded target summary without querying monitored databases."""
 
-    MAX_TARGETS = 64
     COLLECTOR_TARGET_CAP = 64
     MAX_RECENT_FAILURES = 10
 
@@ -59,42 +59,39 @@ class OverviewRepository:
             self._session.scalar(select(func.count(MonitoredTarget.id))) or 0
         )
         enabled_target_count = int(
-            self._session.scalar(
-                select(func.count(MonitoredTarget.id)).where(MonitoredTarget.enabled.is_(True))
-            )
-            or 0
+            self._session.scalar(select(func.count(MonitoredTarget.id)).where(ENABLED_TARGET)) or 0
         )
         collector_target_ids = tuple(
             self._session.scalars(
                 select(MonitoredTarget.id)
-                .where(MonitoredTarget.enabled.is_(True))
+                .where(ENABLED_TARGET)
                 .order_by(MonitoredTarget.id)
                 .limit(self.COLLECTOR_TARGET_CAP)
             ).all()
         )
-        target_rows = list(
+        targets = tuple(
             self._session.scalars(
                 select(MonitoredTarget)
-                .where(MonitoredTarget.enabled.is_(True), MonitoredTarget.id.in_(collector_target_ids))
+                .where(
+                    ENABLED_TARGET,
+                    MonitoredTarget.id.in_(collector_target_ids),
+                )
                 .order_by(MonitoredTarget.display_name, MonitoredTarget.id)
             ).all()
         )
-        targets = tuple(target_rows)
         has_more_targets = enabled_target_count > len(targets)
         target_ids = tuple(target.id for target in targets)
         if not target_ids:
             return OverviewData(
-                total_targets=registered_target_count,
+                registered_targets=registered_target_count,
                 enabled_targets=enabled_target_count,
                 targets=(),
                 has_more_targets=False,
                 identities={},
                 latest_metrics={},
                 last_sample_at={},
-                latest_runs={},
+                latest_runs_by_group={},
                 schedules={},
-                last_success_at={},
-
                 recent_failures=(),
                 has_more_failures=False,
             )
@@ -109,8 +106,6 @@ class OverviewRepository:
         ranked_metrics = (
             select(
                 MetricSample.id.label("sample_id"),
-                MetricSample.target_id.label("target_id"),
-                MetricSample.metric_key.label("metric_key"),
                 func.row_number()
                 .over(
                     partition_by=(MetricSample.target_id, MetricSample.metric_key),
@@ -145,13 +140,13 @@ class OverviewRepository:
             if sampled_at is not None
         }
 
+        # Keep outcomes independent per group: a successful group must not mask a failed one.
         ranked_runs = (
             select(
                 CollectionRun.id.label("run_id"),
-                CollectionRun.target_id.label("target_id"),
                 func.row_number()
                 .over(
-                    partition_by=CollectionRun.target_id,
+                    partition_by=(CollectionRun.target_id, CollectionRun.group_name),
                     order_by=(CollectionRun.finished_at.desc(), CollectionRun.id.desc()),
                 )
                 .label("row_number"),
@@ -159,8 +154,8 @@ class OverviewRepository:
             .where(CollectionRun.target_id.in_(target_ids))
             .subquery()
         )
-        latest_all_runs = {
-            run.target_id: run
+        latest_runs_by_group = {
+            (run.target_id, run.group_name): run
             for run in self._session.scalars(
                 select(CollectionRun)
                 .join(ranked_runs, CollectionRun.id == ranked_runs.c.run_id)
@@ -168,19 +163,6 @@ class OverviewRepository:
             ).all()
         }
 
-        last_success_rows = self._session.execute(
-            select(CollectionSchedule.target_id, func.max(CollectionSchedule.last_success_at))
-            .where(
-                CollectionSchedule.target_id.in_(target_ids),
-                CollectionSchedule.last_success_at.is_not(None),
-            )
-            .group_by(CollectionSchedule.target_id)
-        ).all()
-        last_success_at = {
-            target_id: finished_at
-            for target_id, finished_at in last_success_rows
-            if finished_at is not None
-        }
         schedule_rows = self._session.scalars(
             select(CollectionSchedule)
             .where(CollectionSchedule.target_id.in_(target_ids))
@@ -193,14 +175,17 @@ class OverviewRepository:
         failure_rows = self._session.execute(
             select(CollectionRun, MonitoredTarget.display_name)
             .join(MonitoredTarget, MonitoredTarget.id == CollectionRun.target_id)
-            .where(CollectionRun.status == "failed")
+            .where(
+                CollectionRun.target_id.in_(target_ids),
+                CollectionRun.status == "failed",
+            )
             .order_by(CollectionRun.finished_at.desc(), CollectionRun.id.desc())
             .limit(self.MAX_RECENT_FAILURES + 1)
         ).all()
         has_more_failures = len(failure_rows) > self.MAX_RECENT_FAILURES
 
         return OverviewData(
-            total_targets=registered_target_count,
+            registered_targets=registered_target_count,
             enabled_targets=enabled_target_count,
             targets=targets,
             has_more_targets=has_more_targets,
@@ -209,9 +194,8 @@ class OverviewRepository:
                 target_id: tuple(samples) for target_id, samples in metrics_by_target.items()
             },
             last_sample_at=last_sample_at,
-            latest_runs=latest_all_runs,
+            latest_runs_by_group=latest_runs_by_group,
             schedules={target_id: tuple(rows) for target_id, rows in schedules_by_target.items()},
-            last_success_at=last_success_at,
             recent_failures=tuple(
                 (run, display_name)
                 for run, display_name in failure_rows[: self.MAX_RECENT_FAILURES]

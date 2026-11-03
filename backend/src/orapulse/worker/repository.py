@@ -18,7 +18,7 @@ from orapulse.models.collection import (
     MetricSample,
     TargetCapability,
 )
-from orapulse.models.target import MonitoredTarget
+from orapulse.models.target import ENABLED_TARGET, MonitoredTarget
 from orapulse.oracle.collector import TargetCollection
 from orapulse.oracle.metrics import METRIC_CATALOG, MetricGroup
 
@@ -106,10 +106,7 @@ def active_targets(session: Session) -> list[MonitoredTarget]:
 
     return list(
         session.scalars(
-            select(MonitoredTarget)
-            .where(MonitoredTarget.enabled.is_(True))
-            .order_by(MonitoredTarget.id)
-            .limit(64)
+            select(MonitoredTarget).where(ENABLED_TARGET).order_by(MonitoredTarget.id).limit(64)
         ).all()
     )
 

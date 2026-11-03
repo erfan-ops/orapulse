@@ -15,7 +15,7 @@ function response(overrides: Partial<MetricHistoryResponse> = {}): MetricHistory
     has_more: false,
     series: [{
       key: 'host.cpu_percent', dimension: null, unit: 'percent', kind: 'gauge',
-      points: [],
+      expected_interval_seconds: 20, points: [],
     }],
     ...overrides,
   }
@@ -81,13 +81,13 @@ describe('metric history page assembly', () => {
 
   it('merges mixed dimensions as separate series and does not replace a null latest sample', () => {
     const first = response({ series: [
-      { key: 'waits.time_waited', dimension: 'User I/O', unit: 'centiseconds_per_second', kind: 'counter', points: [
+      { key: 'waits.time_waited', dimension: 'User I/O', unit: 'centiseconds_per_second', kind: 'counter', expected_interval_seconds: 45, points: [
         { sampled_at: '2026-10-30T11:59:00Z', value: 5, raw_value: 6, unit: 'centiseconds_per_second', raw_unit: 'centiseconds', kind: 'counter', quality: 'valid_rate', dimension: 'User I/O' },
       ] },
     ] })
     const second = response({ series: [
-      { key: 'waits.time_waited', dimension: 'System I/O', unit: 'centiseconds_per_second', kind: 'counter', points: [] },
-      { key: 'waits.time_waited', dimension: 'User I/O', unit: 'centiseconds_per_second', kind: 'counter', points: [
+      { key: 'waits.time_waited', dimension: 'System I/O', unit: 'centiseconds_per_second', kind: 'counter', expected_interval_seconds: 45, points: [] },
+      { key: 'waits.time_waited', dimension: 'User I/O', unit: 'centiseconds_per_second', kind: 'counter', expected_interval_seconds: 45, points: [
         { sampled_at: '2026-10-30T12:00:00Z', value: null, raw_value: 7, unit: 'centiseconds_per_second', raw_unit: 'centiseconds', kind: 'counter', quality: 'baseline', dimension: 'User I/O' },
       ] },
     ] })

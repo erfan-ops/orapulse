@@ -65,6 +65,7 @@ export interface MetricHistorySeries {
   dimension: string | null
   unit: string
   kind: 'gauge' | 'counter'
+  expected_interval_seconds: number
   points: MetricHistoryPoint[]
 }
 
@@ -96,6 +97,7 @@ export interface DiagnosticSnapshotQuery {
   snapshot_count?: number
   limit?: number
   offset?: number
+  sort_token?: string
 }
 
 export type TopSqlSort = 'elapsed_time_us' | 'cpu_time_us' | 'buffer_gets' | 'executions'
@@ -119,6 +121,7 @@ export interface SessionSnapshotResponse {
   sampled_at: string | null
   run_id: string | null
   snapshot_count: number | null
+  expected_interval_seconds: number
   rows: SessionDiagnostic[]
   offset: number
   next_offset: number | null
@@ -166,6 +169,7 @@ export interface TopSqlSnapshotResponse {
   rows: TopSqlObservation[]
   offset: number
   next_offset: number | null
+  next_sort_token: string | null
   has_more: boolean
   row_count: number
 }
@@ -322,6 +326,13 @@ function normalizeMetricHistoryResponse(payload: unknown): MetricHistoryResponse
         raw_value: normalizeHistoryNumber(point.raw_value, true),
       }
     })
+    if (
+      typeof item.expected_interval_seconds !== 'number'
+      || !Number.isInteger(item.expected_interval_seconds)
+      || item.expected_interval_seconds < 1
+    ) {
+      throw new ApiError('The OraPulse API returned an unexpected metric-history response.', 200)
+    }
     return { ...item, points }
   })
   return { ...payload, series } as unknown as MetricHistoryResponse
@@ -410,6 +421,7 @@ export const api = {
     if (query.snapshot_count !== undefined) params.set('snapshot_count', String(query.snapshot_count))
     if (query.limit !== undefined) params.set('limit', String(query.limit))
     if (query.offset !== undefined) params.set('offset', String(query.offset))
+    if (query.sort_token !== undefined) params.set('sort_token', query.sort_token)
     return request(`/api/v1/databases/${encodeURIComponent(databaseId)}/top-sql?${params}`, signal ? { signal } : {})
   },
   getTablespaceHistory: (

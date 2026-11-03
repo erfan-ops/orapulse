@@ -27,6 +27,7 @@ OverviewTargetStatus = Literal[
     "stale",
     "unavailable",
 ]
+OverviewRunStatus = Literal["success", "partial", "failed"]
 
 
 class OverviewCollectionGroup(BaseModel):
@@ -36,7 +37,7 @@ class OverviewCollectionGroup(BaseModel):
 
     group: str
     status: OverviewTargetStatus
-    latest_run_status: Literal["success", "partial", "failed"] | None
+    latest_run_status: OverviewRunStatus | None
     latest_run_error_category: str | None
     latest_run_at: str | None
     interval_seconds: int | None
@@ -79,18 +80,20 @@ class OverviewCollectionFailure(BaseModel):
 
 
 class OverviewResponse(BaseModel):
-    """Bounded administrator fleet snapshot based on central-store observations."""
+    """Bounded administrator fleet snapshot based on central-store observations.
+
+    Status counts describe only the enabled targets included in this response, which is
+    bounded to the collector cohort size. ``registered_targets`` counts every registry row,
+    including disabled targets that are never collected or included.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     generated_at: str
-    stale_after_seconds: int
-    total_targets: int
+    registered_targets: int
+    enabled_targets: int
     included_targets: int
     has_more_targets: bool
-    enabled_targets: int
-    included_enabled_targets: int
-    has_more_enabled_targets: bool
     healthy: int
     degraded: int
     unreachable: int

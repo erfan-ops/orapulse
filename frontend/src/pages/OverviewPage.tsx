@@ -67,18 +67,18 @@ export function OverviewPage({ onRefresh, canManageDatabases = false }: Overview
         <section className="overview-grid" aria-label="Fleet status summary">
           <article className="summary-card summary-card--primary">
             <div className="summary-card__top"><span className="summary-card__label">Registered databases</span><span className="summary-card__icon"><Database size={17} /></span></div>
-            <div className="summary-card__value">{overview.data.total_targets}</div>
-            <div className="summary-card__foot"><Link className="summary-note summary-note--link" to="/databases">Manage registered targets</Link></div>
+            <div className="summary-card__value">{overview.data.registered_targets}</div>
+            <div className="summary-card__foot"><Link className="summary-note summary-note--link" to="/databases">{overview.data.enabled_targets} enabled · {overview.data.included_targets} included in this snapshot</Link></div>
           </article>
           <article className="summary-card">
             <div className="summary-card__top"><span className="summary-card__label">Healthy</span><span className="summary-card__icon summary-card__icon--green"><CircleCheck size={17} /></span></div>
             <div className="summary-card__value">{overview.data.healthy}{overview.data.has_more_targets ? '+' : ''}</div>
-            <div className="summary-card__foot"><span className="summary-note">{overview.data.has_more_targets ? `Healthy among the first ${overview.data.included_targets} included targets` : 'Recent successful collection'}</span></div>
+            <div className="summary-card__foot"><span className="summary-note summary-note--wrap">{overview.data.has_more_targets ? `Healthy among the first ${overview.data.included_targets} included targets` : 'Targets whose collection groups all succeeded within cadence'}</span></div>
           </article>
           <article className="summary-card">
             <div className="summary-card__top"><span className="summary-card__label">Needs attention</span><span className="summary-card__icon summary-card__icon--amber"><Activity size={17} /></span></div>
             <div className="summary-card__value">{overview.data.degraded + overview.data.unreachable + overview.data.no_recent_success + overview.data.stale}{overview.data.has_more_targets ? '+' : ''}</div>
-            <div className="summary-card__foot"><span className="summary-note">{overview.data.has_more_targets ? `Needs attention among the first ${overview.data.included_targets} included targets` : `${overview.data.degraded} degraded · ${overview.data.unreachable} unreachable · ${overview.data.no_recent_success} no success yet · ${overview.data.stale} stale`}</span></div>
+            <div className="summary-card__foot"><span className={`summary-note${overview.data.has_more_targets ? '' : ' summary-note--wrap'}`}>{overview.data.has_more_targets ? `Needs attention among the first ${overview.data.included_targets} included targets` : `${overview.data.degraded} degraded · ${overview.data.unreachable} unreachable · ${overview.data.no_recent_success} no success yet · ${overview.data.stale} stale · ${overview.data.unavailable} unavailable`}</span></div>
           </article>
           <article className="summary-card">
             <div className="summary-card__top"><span className="summary-card__label">Recent collection failures</span><span className="summary-card__icon summary-card__icon--amber"><ShieldCheck size={17} /></span></div>
@@ -90,7 +90,7 @@ export function OverviewPage({ onRefresh, canManageDatabases = false }: Overview
         <section className="panel panel--fleet overview-fleet-panel" aria-label="Fleet status">
           <div className="panel__heading panel__heading--row">
             <div><p className="eyebrow">YOUR DATABASES</p><h2>Fleet collection status</h2><p className="panel__subtitle">Persisted central-store collection results; not a live connection test.</p></div>
-            <span className="panel__tag"><Layers3 size={13} /> {overview.data.included_targets} OF {overview.data.total_targets} TARGETS</span>
+            <span className="panel__tag"><Layers3 size={13} /> {overview.data.included_targets} OF {overview.data.enabled_targets} ENABLED TARGETS</span>
           </div>
           {overview.data.targets.length > 0 && <div className="overview-filters" role="group" aria-label="Filter fleet targets">
             <label><span>Status</span><select aria-label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}>
@@ -111,26 +111,36 @@ export function OverviewPage({ onRefresh, canManageDatabases = false }: Overview
           </div>}
           {overview.data.targets.length === 0 ? <div className="empty-fleet">
             <div className="empty-fleet__mark"><Database size={24} strokeWidth={1.5} /></div>
-            <p className="empty-fleet__eyebrow">NO REGISTERED TARGETS</p>
-            <h3>Configure a database to begin collecting.</h3>
-            <p className="empty-fleet__copy">Add an enabled target in the registry. The collector runs independently and will populate this view after its first successful collection.</p>
+            <p className="empty-fleet__eyebrow">{overview.data.registered_targets === 0 ? 'NO REGISTERED TARGETS' : 'NO ENABLED TARGETS'}</p>
+            <h3>{overview.data.registered_targets === 0 ? 'Configure a database to begin collecting.' : 'Enable a registered target to begin collecting.'}</h3>
+            <p className="empty-fleet__copy">{overview.data.registered_targets === 0
+              ? 'Add an enabled target in the registry. The collector runs independently and will populate this view after its first successful collection.'
+              : 'Registered targets that are disabled are not collected and are excluded from the fleet snapshot. Enable one in the registry to include it.'}</p>
             <Link className="secondary-button" to="/databases">Open database registry</Link>
           </div> : filteredTargets.length > 0 ? <OverviewTargetsTable targets={filteredTargets} /> : <div className="empty-filter-results"><Search size={19} aria-hidden="true" /><strong>No targets match these filters.</strong><button className="text-button" type="button" onClick={() => { setStatusFilter('all'); setTargetFilter('') }}>Clear filters</button></div>}
-          {overview.data.has_more_targets && <p className="overview-limit-note">Showing {overview.data.included_targets} of {overview.data.total_targets} targets; fleet details are capped for this response.</p>}
+          {overview.data.has_more_targets && <p className="overview-limit-note">Showing {overview.data.included_targets} of {overview.data.enabled_targets} enabled targets; fleet details are capped for this response.</p>}
         </section>
 
         <section className="panel overview-failures" aria-label="Recent collection failures">
           <div className="panel__heading panel__heading--row"><div><p className="eyebrow">COLLECTION HISTORY</p><h2>Recent failures</h2><p className="panel__subtitle">Safe categories only; raw Oracle diagnostics are not exposed.</p></div><span className="panel__tag">{overview.data.recent_failures.length} RECENT</span></div>
-          {overview.data.recent_failures.length === 0 ? <p className="empty-failures">No failed collection runs are recorded in the available history.</p> : <ul className="overview-failure-list">{overview.data.recent_failures.map((failure) => <li key={`${failure.database_id}:${failure.group}:${failure.failed_at}`}><strong>{failure.display_name}</strong><span>{failure.group}</span><time dateTime={failure.failed_at}>{formatCheckedAt(Date.parse(failure.failed_at))}</time><span className="database-status database-status--degraded">{failure.error_category ?? 'category unavailable'}</span></li>)}</ul>}
+          {overview.data.recent_failures.length === 0 ? <p className="empty-failures">No failed collection runs are recorded in the available history.</p> : <>
+            <div className="overview-failure-head" aria-hidden="true"><span>Target</span><span>Group</span><span>Failed at</span><span>Category</span></div>
+            <ul className="overview-failure-list">{overview.data.recent_failures.map((failure) => <li key={`${failure.database_id}:${failure.group}:${failure.failed_at}`}>
+              <strong>{failure.display_name}</strong>
+              <span><span className="sr-only">Group: </span>{failure.group}</span>
+              <time dateTime={failure.failed_at}><span className="sr-only">Failed at: </span>{formatCheckedAt(Date.parse(failure.failed_at))}</time>
+              <span className="database-status database-status--degraded">{failure.error_category ?? 'category unavailable'}</span>
+            </li>)}</ul>
+          </>}
         </section>
       </> : null : <section className="panel overview-viewer-panel" aria-label="Fleet collection summary">
-        <div className="panel__heading"><p className="eyebrow">FLEET OVERVIEW</p><h2>Administrator summary</h2></div>
+        <div className="panel__heading"><div><p className="eyebrow">FLEET OVERVIEW</p><h2>Administrator summary</h2></div></div>
         <p>Target registry, identity, and collection history are restricted to administrators. The authenticated overview remains available without exposing those details.</p>
       </section>}
 
       <section className="overview-main-grid">
         <aside className="panel panel--connection">
-          <div className="panel__heading"><p className="eyebrow">APPLICATION HEALTH</p><h2>Service status</h2></div>
+          <div className="panel__heading"><div><p className="eyebrow">APPLICATION HEALTH</p><h2>Service status</h2></div></div>
           <div className="connection-list">
             <div className="connection-row">
               <span className="connection-row__icon"><Activity size={16} /></span>

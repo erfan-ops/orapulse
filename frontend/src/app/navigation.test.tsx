@@ -88,7 +88,7 @@ describe('application shell', () => {
       if (url.endsWith('/health/live')) return Response.json({ status: 'ok', checks: null })
       if (url.endsWith('/health/ready')) return Response.json({ status: 'ready', checks: { central_database: 'ok' } })
       if (url.endsWith('/api/v1/overview')) return Response.json({
-        generated_at: '2026-11-02T10:59:30Z', stale_after_seconds: 180, total_targets: 0, included_targets: 0,
+        generated_at: '2026-11-02T10:59:30Z', registered_targets: 0, enabled_targets: 0, included_targets: 0,
         has_more_targets: false, healthy: 0, degraded: 0, unreachable: 0, no_recent_success: 0, stale: 0, unavailable: 0,
         targets: [], recent_failures: [], has_more_failures: false,
       })
@@ -107,7 +107,7 @@ describe('application shell', () => {
         return Response.json({
           database_id: parsed.pathname.split('/')[4], start: parsed.searchParams.get('from'), end: parsed.searchParams.get('to'),
           interval_seconds: 0, max_points_per_series: 2000, next_before: null, next_before_id: null, has_more: false,
-          series: [{ key: 'host.cpu_percent', dimension: null, unit: 'percent', kind: 'gauge', points: [{ sampled_at: '2026-11-02T10:59:00Z', value: 42, raw_value: 42, unit: 'percent', raw_unit: 'percent', kind: 'gauge', quality: 'observed', dimension: null }] }],
+          series: [{ key: 'host.cpu_percent', dimension: null, unit: 'percent', kind: 'gauge', expected_interval_seconds: 20, points: [{ sampled_at: '2026-11-02T10:59:00Z', value: 42, raw_value: 42, unit: 'percent', raw_unit: 'percent', kind: 'gauge', quality: 'observed', dimension: null }] }],
         })
       }
       throw new Error(`Unexpected API request: ${url}`)
@@ -190,7 +190,7 @@ describe('application shell', () => {
       if (url.endsWith('/health/ready')) return Response.json({ status: 'ready', checks: { central_database: 'ok' } })
       if (url.endsWith('/api/v1/databases')) return Response.json([])
       if (url.endsWith('/api/v1/overview')) return Response.json({
-        generated_at: new Date().toISOString(), stale_after_seconds: 180, total_targets: 0, included_targets: 0,
+        generated_at: new Date().toISOString(), registered_targets: 0, enabled_targets: 0, included_targets: 0,
         has_more_targets: false, healthy: 0, degraded: 0, unreachable: 0, no_recent_success: 0, stale: 0, unavailable: 0,
         targets: [], recent_failures: [], has_more_failures: false,
       })

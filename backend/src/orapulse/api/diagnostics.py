@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from orapulse.api.auth import require_admin
-from orapulse.api.dependencies import get_db
+from orapulse.api.dependencies import get_db, get_settings
+from orapulse.core.config import Settings
 from orapulse.models.session import AuthSession
 from orapulse.models.target import MonitoredTarget
 from orapulse.models.user import User
@@ -33,6 +34,7 @@ from orapulse.services.diagnostics import (
 router = APIRouter(prefix="/api/v1/databases", tags=["persisted diagnostics"])
 _Admin = Annotated[tuple[User, AuthSession], Depends(require_admin)]
 _DbSession = Annotated[Session, Depends(get_db)]
+_Settings = Annotated[Settings, Depends(get_settings)]
 
 
 def _require_registered_target(session: Session, database_id: str) -> None:
@@ -50,6 +52,7 @@ def sessions_snapshot(
     database_id: str,
     authenticated: _Admin,
     session: _DbSession,
+    settings: _Settings,
     query: Annotated[DiagnosticSnapshotQuery, Query()],
 ) -> SessionSnapshotResponse:
     """Return one persisted, bounded SQL-text-free session page."""
@@ -60,6 +63,7 @@ def sessions_snapshot(
         return read_session_snapshot(
             session,
             database_id,
+            expected_interval_seconds=settings.collector_sessions_interval_seconds,
             limit=query.limit,
             offset=query.offset,
             sampled_at=query.sampled_at,

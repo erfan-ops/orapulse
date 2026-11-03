@@ -14,12 +14,8 @@ import { MetricHistoryChart } from './MetricHistoryChart'
 import { RankedMetricChart } from './RankedMetricChart'
 import { useMetricHistoryQueries } from './useMetricHistory'
 
-const HISTORY_WINDOWS = {
-  waits: { staleAfterMs: 45_000, label: 'wait-class rate history' },
-  storage: { staleAfterMs: 300_000, label: 'tablespace history' },
-  temporary: { staleAfterMs: 300_000, label: 'temporary-space history' },
-  sql: { staleAfterMs: 60_000, label: 'top-SQL rate history' },
-} as const
+const STALE_INTERVAL_MULTIPLIER = 2
+const STALE_MARGIN_SECONDS = 10
 
 const TOP_SQL_OPTIONS: { key: TopSqlSort; label: string; unit: string }[] = [
   { key: 'elapsed_time_us', label: 'Elapsed time rate', unit: 'microseconds_per_second' },
@@ -102,6 +98,30 @@ function latestTime(series: readonly MetricHistorySeries[]): string | null {
   return newest
 }
 
+interface SeriesFreshness {
+  time: string | null
+  staleAfterMs: number | null
+  stale: boolean
+}
+
+function staleAfterMilliseconds(expectedIntervalSeconds: number): number {
+  return (STALE_INTERVAL_MULTIPLIER * expectedIntervalSeconds + STALE_MARGIN_SECONDS) * 1_000
+}
+
+function seriesFreshness(series: readonly MetricHistorySeries[], now: number): SeriesFreshness {
+  let staleAfterMs: number | null = null
+  for (const item of series) {
+    const threshold = staleAfterMilliseconds(item.expected_interval_seconds)
+    staleAfterMs = staleAfterMs === null ? threshold : Math.min(staleAfterMs, threshold)
+  }
+  const time = latestTime(series)
+  return {
+    time,
+    staleAfterMs,
+    stale: time !== null && staleAfterMs !== null && now - Date.parse(time) > staleAfterMs,
+  }
+}
+
 function pointAt(series: MetricHistorySeries | undefined, sampledAt: string): MetricHistoryPoint | null {
   if (!series) return null
   let selected: MetricHistoryPoint | null = null
@@ -133,9 +153,9 @@ function statusForError(error: unknown): { title: string; description: string } 
   return { title: 'Persisted data is unavailable', description: 'Could not read this complete persisted view from the OraPulse API. Retry the request.' }
 }
 
-function withCollectionGapMarkers(series: LineChartSeries, intervalSeconds: number): LineChartSeries {
+function withCollectionGapMarkers(series: LineChartSeries, intervalSeconds: number | null | undefined): LineChartSeries {
   const ordered = [...series.points].sort((left, right) => Date.parse(left.sampledAt) - Date.parse(right.sampledAt))
-  if (ordered.length < 2) return { ...series, points: ordered }
+  if (ordered.length < 2 || intervalSeconds === null || intervalSeconds === undefined) return { ...series, points: ordered }
   const points: ChartPoint[] = []
   const gapThresholdMs = intervalSeconds * 2.5 * 1_000
   for (const [index, point] of ordered.entries()) {
@@ -276,12 +296,15 @@ function SessionDiagnostics({ databaseId }: { databaseId: string }) {
     retry: false,
   })
   const sampleTime = snapshot.data?.sampled_at ?? null
+  const expectedIntervalSeconds = snapshot.data?.expected_interval_seconds ?? null
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 15_000)
     return () => window.clearInterval(timer)
   }, [])
-  const stale = sampleTime !== null && now - Date.parse(sampleTime) > 30_000
+  const stale = sampleTime !== null
+    && expectedIntervalSeconds !== null
+    && now - Date.parse(sampleTime) > staleAfterMilliseconds(expectedIntervalSeconds)
   const snapshotRows = snapshot.data?.rows ?? []
   const loading = snapshot.isLoading || snapshot.isPlaceholderData
   const issue = snapshot.error ? statusForError(snapshot.error) : null
@@ -295,7 +318,7 @@ function SessionDiagnostics({ databaseId }: { databaseId: string }) {
         : issue && snapshotRows.length === 0 ? <StatusState kind="error" title={issue.title} action={() => void snapshot.refetch()}>{issue.description}</StatusState>
           : snapshotRows.length === 0 ? <StatusState kind="empty" title="No sampled active or blocked sessions">The latest persisted diagnostic run contains no rows in its bounded active-or-blocked session selection.</StatusState>
             : <>
-              {stale && <StatusState kind="stale" title="Latest session sample is stale">Prior rows remain visible; the collector's session group is expected approximately every 15 seconds by default.</StatusState>}
+              {stale && <StatusState kind="stale" title="Latest session sample is stale">Prior rows remain visible; the collector's session group is expected every {expectedIntervalSeconds ?? '?'} seconds on its configured cadence.</StatusState>}
               {issue && <StatusState kind="stale" title="Refresh failed; showing prior session rows">{issue.description}</StatusState>}
               <SortableTable label="Sampled session diagnostics" rows={snapshotRows} columns={SESSION_COLUMNS} rowKey={(row) => String(row.sid)} pageSize={20} emptyMessage="No session rows were recorded." />
               <p className="metric-insight__note">{snapshot.data?.rows.length ?? 0} rows on this page; {snapshot.data?.row_count ?? 0} rows in the persisted snapshot. SQL text and bind values are not returned.</p>
@@ -330,12 +353,11 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
   const defaultWaitClass = waitRows.filter((row) => row.value !== null).sort((left, right) => (right.value ?? 0) - (left.value ?? 0))[0]?.label ?? waitClasses[0] ?? ''
   const activeWaitClass = waitClasses.includes(selectedWaitClass) ? selectedWaitClass : defaultWaitClass
   const selectedWaitSeries = waitSeries.find((series) => series.dimension === activeWaitClass)
-  const waitFreshness = latestTime(waitSeries)
-  const waitStale = waitFreshness !== null && now - Date.parse(waitFreshness) > HISTORY_WINDOWS.waits.staleAfterMs
+  const waitFreshness = seriesFreshness(selectedWaitSeries ? [selectedWaitSeries] : waitSeries, now)
   const waitTrendBase = selectedWaitSeries
     ? metricSeriesFromHistory(selectedWaitSeries, activeWaitClass, palette[0] ?? '#3987e5')
     : { name: activeWaitClass || 'Wait class', unit: 'centiseconds_per_second', color: palette[0] ?? '#3987e5', points: [] }
-  const waitTrend = withCollectionGapMarkers(waitTrendBase, 45)
+  const waitTrend = withCollectionGapMarkers(waitTrendBase, selectedWaitSeries?.expected_interval_seconds)
   const waitOption = waitTrend.points.some((point) => point.value !== null)
     ? buildLineChartOption({ title: 'Wait time rate', description: 'One selected non-idle wait class; valid per-second rates only.', unit: 'centiseconds_per_second', series: [waitTrend], theme, durationMilliseconds })
     : null
@@ -349,30 +371,30 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
   const selectedUsed = usedSeries.find((series) => series.dimension === activeTablespace)
   const selectedCapacity = capacitySeries.find((series) => series.dimension === activeTablespace)
   const storageColor = palette[0] ?? '#3987e5'
-  const utilizationSeries = withCollectionGapMarkers(pairedTablespaceHistory(selectedUsed, selectedCapacity, 'percent', storageColor), 300)
-  const usedHistorySeries = withCollectionGapMarkers(pairedTablespaceHistory(selectedUsed, selectedCapacity, 'bytes', storageColor), 300)
-  const storageFreshness = latestTime([...usedSeries, ...capacitySeries])
-  const storageStale = storageFreshness !== null && now - Date.parse(storageFreshness) > HISTORY_WINDOWS.storage.staleAfterMs
+  const storageIntervalSeconds = (selectedUsed ?? selectedCapacity)?.expected_interval_seconds
+  const utilizationSeries = withCollectionGapMarkers(pairedTablespaceHistory(selectedUsed, selectedCapacity, 'percent', storageColor), storageIntervalSeconds)
+  const usedHistorySeries = withCollectionGapMarkers(pairedTablespaceHistory(selectedUsed, selectedCapacity, 'bytes', storageColor), storageIntervalSeconds)
+  const storageFreshness = seriesFreshness(
+    [selectedUsed, selectedCapacity].filter((series): series is MetricHistorySeries => series !== undefined),
+    now,
+  )
   const storageError = storageResult?.isError ? statusForError(storageResult.error) : null
   const tablespaceRows = currentMetricRows(storageHistory, 'storage.tablespace_used_bytes', 'storage.tablespace_capacity_bytes')
 
   const temporaryHistory = temporaryResult?.data
   const temporarySeries = metricSeries(temporaryHistory, 'storage.temp_used_bytes')
-  const temporaryFreshness = latestTime(temporarySeries)
-  const temporaryStale = temporaryFreshness !== null && now - Date.parse(temporaryFreshness) > HISTORY_WINDOWS.temporary.staleAfterMs
+  const temporaryFreshness = seriesFreshness(temporarySeries, now)
   const temporaryError = temporaryResult?.isError ? statusForError(temporaryResult.error) : null
   const temporaryRows = temporaryCurrentRows(temporaryHistory)
 
   const sqlHistory = sqlResult?.data
   const selectedSqlMetricKey = `top_sql.${selectedSqlKey}`
   const sqlSeries = metricSeries(sqlHistory, selectedSqlMetricKey)
-  const sqlFreshness = latestTime(sqlSeries)
-  const sqlStale = sqlFreshness !== null && now - Date.parse(sqlFreshness) > HISTORY_WINDOWS.sql.staleAfterMs
+  const sqlFreshness = seriesFreshness(sqlSeries, now)
   const sqlError = sqlResult?.isError ? statusForError(sqlResult.error) : null
   const sqlRows = sqlRankingRows(sqlHistory, selectedSqlMetricKey)
 
   const retry = (result: typeof waitResult) => () => { if (result) void result.refetch() }
-  const staleAfter = (window: { staleAfterMs: number }) => window.staleAfterMs
   const selectedSqlUnit = selectedSqlOption.unit
   const tableCaption = `Latest same-timestamp used/capacity observations for ${primaryName}; percentages are computed only when both gauges are present and capacity is positive.`
 
@@ -393,28 +415,28 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
           loading={waitResult?.isLoading === true || waitResult?.isPlaceholderData === true}
           refreshing={waitResult?.isFetching === true}
           error={waitError}
-          stale={waitStale}
-          freshnessTime={waitFreshness}
-          freshnessStaleAfterMs={staleAfter(HISTORY_WINDOWS.waits)}
+          stale={waitFreshness.stale}
+          freshnessTime={waitFreshness.time}
+          {...(waitFreshness.staleAfterMs !== null ? { freshnessStaleAfterMs: waitFreshness.staleAfterMs } : {})}
           onRetry={retry(waitResult)}
         />
         <MetricHistoryChart
           title="Selected wait-class trend"
-          subtitle={`Persisted wait-time rate for ${activeWaitClass || 'the selected class'}; collection gaps over about two default intervals are marked as breaks.`}
+          subtitle={`Persisted wait-time rate for ${activeWaitClass || 'the selected class'}; collection gaps over about two configured intervals are marked as breaks.`}
           option={waitOption}
           series={waitTrend.points.length > 0 ? [waitTrend] : []}
           theme={theme}
           loading={waitResult?.isLoading === true || waitResult?.isPlaceholderData === true}
           refreshing={waitResult?.isFetching === true}
           error={waitError}
-          stale={waitStale}
-          freshnessTime={waitFreshness}
-          freshnessStaleAfterMs={staleAfter(HISTORY_WINDOWS.waits)}
+          stale={waitFreshness.stale}
+          freshnessTime={waitFreshness.time}
+          {...(waitFreshness.staleAfterMs !== null ? { freshnessStaleAfterMs: waitFreshness.staleAfterMs } : {})}
           durationMilliseconds={durationMilliseconds}
           onRetry={retry(waitResult)}
         />
       </div>
-      <p className="metric-insight__note"><Hourglass size={14} aria-hidden="true" /> Rates are derived counters, not raw totals; the first sample, resets, invalid intervals, and unavailable observations are not plotted as zero. Default wait collection interval: 45 seconds.</p>
+      <p className="metric-insight__note"><Hourglass size={14} aria-hidden="true" /> Rates are derived counters, not raw totals; the first sample, resets, invalid intervals, and unavailable observations are not plotted as zero. Configured wait collection interval: {waitSeries[0]?.expected_interval_seconds ?? "unknown"} seconds.</p>
     </section>
 
     <section className="metric-dashboard__section" aria-labelledby="metric-dashboard-storage-title">
@@ -429,7 +451,7 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
             : storageError && tablespaceRows.length === 0 ? <StatusState kind="error" title={storageError.title} action={retry(storageResult)}>{storageError.description}</StatusState>
               : tablespaceRows.length === 0 ? <StatusState kind="empty" title="No tablespace samples in this range">No paired used/capacity observations are available for the selected time window.</StatusState>
                 : <>
-                  {storageStale && <StatusState kind="stale" title="Latest tablespace observation is stale">Prior values remain visible; the default storage collection interval is 300 seconds.</StatusState>}
+                  {storageFreshness.stale && <StatusState kind="stale" title="Latest tablespace observation is stale">Prior values remain visible; the storage group is expected every {storageIntervalSeconds ?? "unknown"} seconds on its configured cadence.</StatusState>}
                   {storageError && <StatusState kind="stale" title="Refresh failed; showing prior tablespace samples">{storageError.description}</StatusState>}
                   <SortableTable label="Tablespace utilization data" rows={tablespaceRows} columns={TABLESPACE_COLUMNS} rowKey={(row) => row.id} pageSize={10} emptyMessage="No tablespace samples are available." />
                 </>}
@@ -444,9 +466,9 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
           loading={storageResult?.isLoading === true || storageResult?.isPlaceholderData === true}
           refreshing={storageResult?.isFetching === true}
           error={storageError}
-          stale={storageStale}
-          freshnessTime={storageFreshness}
-          freshnessStaleAfterMs={staleAfter(HISTORY_WINDOWS.storage)}
+          stale={storageFreshness.stale}
+          freshnessTime={storageFreshness.time}
+          {...(storageFreshness.staleAfterMs !== null ? { freshnessStaleAfterMs: storageFreshness.staleAfterMs } : {})}
           durationMilliseconds={durationMilliseconds}
           onRetry={retry(storageResult)}
         />
@@ -461,9 +483,9 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
           loading={storageResult?.isLoading === true || storageResult?.isPlaceholderData === true}
           refreshing={storageResult?.isFetching === true}
           error={storageError}
-          stale={storageStale}
-          freshnessTime={storageFreshness}
-          freshnessStaleAfterMs={staleAfter(HISTORY_WINDOWS.storage)}
+          stale={storageFreshness.stale}
+          freshnessTime={storageFreshness.time}
+          {...(storageFreshness.staleAfterMs !== null ? { freshnessStaleAfterMs: storageFreshness.staleAfterMs } : {})}
           durationMilliseconds={durationMilliseconds}
           onRetry={retry(storageResult)}
         />
@@ -473,7 +495,7 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
             : temporaryError && temporaryRows.length === 0 ? <StatusState kind="error" title={temporaryError.title} action={retry(temporaryResult)}>{temporaryError.description}</StatusState>
               : temporaryRows.length === 0 ? <StatusState kind="empty" title="No temporary-space samples in this range">The source did not provide a persisted temporary used-space observation for this time window.</StatusState>
                 : <>
-                  {temporaryStale && <StatusState kind="stale" title="Latest temporary-space observation is stale">Prior observations remain visible; the default storage collection interval is 300 seconds.</StatusState>}
+                  {temporaryFreshness.stale && <StatusState kind="stale" title="Latest temporary-space observation is stale">Prior observations remain visible; the storage group is expected every {temporarySeries[0]?.expected_interval_seconds ?? "unknown"} seconds on its configured cadence.</StatusState>}
                   {temporaryError && <StatusState kind="stale" title="Refresh failed; showing prior temporary-space samples">{temporaryError.description}</StatusState>}
                   <SortableTable label="Temporary-space usage data" rows={temporaryRows} columns={TEMPORARY_COLUMNS} rowKey={(row) => row.id} pageSize={10} emptyMessage="No temporary-space samples are available." />
                 </>}
@@ -497,12 +519,12 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
         loading={sqlResult?.isLoading === true || sqlResult?.isPlaceholderData === true}
         refreshing={sqlResult?.isFetching === true}
         error={sqlError}
-        stale={sqlStale}
-        freshnessTime={sqlFreshness}
-        freshnessStaleAfterMs={staleAfter(HISTORY_WINDOWS.sql)}
+        stale={sqlFreshness.stale}
+        freshnessTime={sqlFreshness.time}
+        {...(sqlFreshness.staleAfterMs !== null ? { freshnessStaleAfterMs: sqlFreshness.staleAfterMs } : {})}
         onRetry={retry(sqlResult)}
       />
-      <p className="metric-insight__note"><ListOrdered size={14} aria-hidden="true" /> Rates are measured per second from successive cumulative V$SQLSTATS values. Only latest-snapshot SQL IDs are included; baseline/reset/unavailable rates are shown as unavailable. Default top-SQL collection interval: 60 seconds.</p>
+      <p className="metric-insight__note"><ListOrdered size={14} aria-hidden="true" /> Rates are measured per second from successive cumulative V$SQLSTATS values. Only latest-snapshot SQL IDs are included; baseline/reset/unavailable rates are shown as unavailable. Configured top-SQL collection interval: {sqlSeries[0]?.expected_interval_seconds ?? "unknown"} seconds.</p>
     </section>
 
     {user?.role === 'admin' && <SessionDiagnostics databaseId={databaseId} />}

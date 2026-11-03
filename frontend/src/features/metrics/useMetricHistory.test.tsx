@@ -9,7 +9,7 @@ import { useMetricHistoryQueries } from './useMetricHistory'
 const history: MetricHistoryResponse = {
   database_id: 'db-a', start: '2026-10-30T11:00:00Z', end: '2026-10-30T12:00:00Z',
   interval_seconds: 0, max_points_per_series: 2000, next_before: null, next_before_id: null, has_more: false,
-  series: [{ key: 'host.cpu_percent', dimension: null, unit: 'percent', kind: 'gauge', points: [] }],
+  series: [{ key: 'host.cpu_percent', dimension: null, unit: 'percent', kind: 'gauge', expected_interval_seconds: 20, points: [] }],
 }
 
 afterEach(() => {

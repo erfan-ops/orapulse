@@ -77,6 +77,20 @@ class Settings(BaseSettings):
     metrics_retention_days: int = Field(default=90, ge=7, le=3650)
     metrics_retention_batch_size: int = Field(default=1000, ge=1, le=5000)
 
+    @property
+    def collector_intervals(self) -> dict[str, int]:
+        """Return the configured cadence in seconds keyed by collector group name."""
+
+        return {
+            "identity": self.collector_identity_interval_seconds,
+            "sessions": self.collector_sessions_interval_seconds,
+            "workload": self.collector_workload_interval_seconds,
+            "waits": self.collector_waits_interval_seconds,
+            "memory": self.collector_memory_interval_seconds,
+            "storage": self.collector_storage_interval_seconds,
+            "top_sql": self.collector_top_sql_interval_seconds,
+        }
+
     @field_validator("database_url")
     @classmethod
     def validate_database_url(cls, value: SecretStr | None) -> SecretStr | None:

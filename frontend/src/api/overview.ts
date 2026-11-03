@@ -9,12 +9,26 @@ export interface OverviewMetric {
 }
 
 export type OverviewTargetStatus = 'healthy' | 'degraded' | 'unreachable' | 'no_recent_success' | 'stale' | 'unavailable'
+export type OverviewRunStatus = 'success' | 'partial' | 'failed'
+
+export interface OverviewCollectionGroup {
+  group: string
+  status: OverviewTargetStatus
+  latest_run_status: OverviewRunStatus | null
+  latest_run_error_category: string | null
+  latest_run_at: string | null
+  interval_seconds: number | null
+  last_success_at: string | null
+  next_attempt_at: string | null
+  consecutive_failures: number
+}
 
 export interface OverviewTarget {
   id: string
   display_name: string
   enabled: boolean
   status: OverviewTargetStatus
+  collection_groups: OverviewCollectionGroup[]
   database_name: string | null
   database_role: string | null
   open_mode: string | null
@@ -23,8 +37,6 @@ export interface OverviewTarget {
   last_identity_at: string | null
   last_sample_at: string | null
   last_success_at: string | null
-  latest_run_status: 'success' | 'partial' | 'failed' | null
-  latest_run_error_category: string | null
   metrics: OverviewMetric[]
 }
 
@@ -38,8 +50,8 @@ export interface OverviewCollectionFailure {
 
 export interface OverviewResponse {
   generated_at: string
-  stale_after_seconds: number
-  total_targets: number
+  registered_targets: number
+  enabled_targets: number
   included_targets: number
   has_more_targets: boolean
   healthy: number
@@ -53,6 +65,17 @@ export interface OverviewResponse {
   has_more_failures: boolean
 }
 
+const TARGET_STATUSES: readonly OverviewTargetStatus[] = [
+  'healthy',
+  'degraded',
+  'unreachable',
+  'no_recent_success',
+  'stale',
+  'unavailable',
+]
+const RUN_STATUSES: readonly OverviewRunStatus[] = ['success', 'partial', 'failed']
+const SAFE_CATEGORY = /^[a-z_]{1,64}$/
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -65,6 +88,10 @@ function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
+function isTargetStatus(value: unknown): value is OverviewTargetStatus {
+  return TARGET_STATUSES.includes(value as OverviewTargetStatus)
+}
+
 function isOverviewMetric(value: unknown): value is OverviewMetric {
   return isRecord(value)
     && typeof value.key === 'string'
@@ -74,12 +101,28 @@ function isOverviewMetric(value: unknown): value is OverviewMetric {
     && typeof value.quality === 'string'
 }
 
+function isOverviewGroup(value: unknown): value is OverviewCollectionGroup {
+  return isRecord(value)
+    && typeof value.group === 'string'
+    && isTargetStatus(value.status)
+    && (value.latest_run_status === null || RUN_STATUSES.includes(value.latest_run_status as OverviewRunStatus))
+    && (value.latest_run_error_category === null
+      || (typeof value.latest_run_error_category === 'string' && SAFE_CATEGORY.test(value.latest_run_error_category)))
+    && isNullableString(value.latest_run_at)
+    && (value.interval_seconds === null || isNonNegativeInteger(value.interval_seconds))
+    && isNullableString(value.last_success_at)
+    && isNullableString(value.next_attempt_at)
+    && isNonNegativeInteger(value.consecutive_failures)
+}
+
 function isOverviewTarget(value: unknown): value is OverviewTarget {
   return isRecord(value)
     && typeof value.id === 'string'
     && typeof value.display_name === 'string'
     && typeof value.enabled === 'boolean'
-    && ['healthy', 'degraded', 'unreachable', 'no_recent_success', 'stale', 'unavailable'].includes(String(value.status))
+    && isTargetStatus(value.status)
+    && Array.isArray(value.collection_groups)
+    && value.collection_groups.every(isOverviewGroup)
     && isNullableString(value.database_name)
     && isNullableString(value.database_role)
     && isNullableString(value.open_mode)
@@ -88,8 +131,6 @@ function isOverviewTarget(value: unknown): value is OverviewTarget {
     && isNullableString(value.last_identity_at)
     && isNullableString(value.last_sample_at)
     && isNullableString(value.last_success_at)
-    && (value.latest_run_status === null || ['success', 'partial', 'failed'].includes(String(value.latest_run_status)))
-    && (value.latest_run_error_category === null || (typeof value.latest_run_error_category === 'string' && /^[a-z_]{1,64}$/.test(value.latest_run_error_category)))
     && Array.isArray(value.metrics)
     && value.metrics.every(isOverviewMetric)
 }
@@ -100,14 +141,14 @@ function isOverviewFailure(value: unknown): value is OverviewCollectionFailure {
     && typeof value.display_name === 'string'
     && typeof value.group === 'string'
     && typeof value.failed_at === 'string'
-    && (value.error_category === null || (typeof value.error_category === 'string' && /^[a-z_]{1,64}$/.test(value.error_category)))
+    && (value.error_category === null || (typeof value.error_category === 'string' && SAFE_CATEGORY.test(value.error_category)))
 }
 
 export function isOverviewResponse(value: unknown): value is OverviewResponse {
   return isRecord(value)
     && typeof value.generated_at === 'string'
-    && isNonNegativeInteger(value.stale_after_seconds)
-    && isNonNegativeInteger(value.total_targets)
+    && isNonNegativeInteger(value.registered_targets)
+    && isNonNegativeInteger(value.enabled_targets)
     && isNonNegativeInteger(value.included_targets)
     && typeof value.has_more_targets === 'boolean'
     && isNonNegativeInteger(value.healthy)

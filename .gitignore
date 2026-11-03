@@ -19,6 +19,7 @@ credentials/
 .pypirc
 .netrc
 credentials.json
+AI-credentials.txt
 service-account*.json
 *.pem
 *.key

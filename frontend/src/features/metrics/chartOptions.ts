@@ -247,13 +247,19 @@ export function buildLineChartOption(input: LineChartOptionInput) {
   const axis = dark ? '#383835' : '#c3c2b7'
   const surface = dark ? '#12151d' : '#ffffff'
   const hasLegend = input.series.length > 1
+  const timestamps = input.series
+    .flatMap((series) => series.points.map((point) => Date.parse(point.sampledAt)))
+    .filter((value) => Number.isFinite(value))
+  const singleInstant = timestamps.length > 0 && Math.min(...timestamps) === Math.max(...timestamps)
+  // A lone observation gives the time axis no span; centre it in a window scaled to the request.
+  const axisPadding = Math.min(Math.max(input.durationMilliseconds / 2, 60_000), 30 * 60_000)
 
   return {
     animation: false,
     backgroundColor: 'transparent',
     color: input.series.map((series) => series.color),
     aria: { enabled: true },
-    grid: { left: 52, right: hasLegend ? 118 : 20, top: hasLegend ? 40 : 18, bottom: 42, containLabel: true },
+    grid: { left: 52, right: hasLegend ? 118 : singleInstant ? 56 : 20, top: hasLegend ? 42 : 30, bottom: 42, containLabel: true },
     legend: hasLegend ? {
       type: 'scroll',
       top: 2,
@@ -279,6 +285,7 @@ export function buildLineChartOption(input: LineChartOptionInput) {
     xAxis: {
       type: 'time',
       boundaryGap: false,
+      ...(singleInstant ? { min: Math.min(...timestamps) - axisPadding, max: Math.max(...timestamps) + axisPadding } : {}),
       axisLine: { lineStyle: { color: axis, width: 1 } },
       axisTick: { show: false },
       axisLabel: {
@@ -309,7 +316,8 @@ export function buildLineChartOption(input: LineChartOptionInput) {
       name: series.name,
       type: 'line',
       smooth: input.area === true,
-      showSymbol: false,
+      // A lone observation has no line segment to draw; keep its marker visible.
+      showSymbol: series.points.length <= 2,
       symbol: 'circle',
       symbolSize: 8,
       connectNulls: false,

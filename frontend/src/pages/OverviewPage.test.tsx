@@ -12,15 +12,19 @@ const admin = { authenticated: true as const, username: 'operator', role: 'admin
 const viewer = { authenticated: true as const, username: 'reader', role: 'viewer' as const, csrf_token: null }
 
 const overview: OverviewResponse = {
-  generated_at: '2026-11-02T11:00:00Z', stale_after_seconds: 180,
-  total_targets: 2, included_targets: 2, has_more_targets: false,
+  generated_at: '2026-11-02T11:00:00Z',
+  registered_targets: 2, enabled_targets: 2, included_targets: 2, has_more_targets: false,
   healthy: 1, degraded: 1, unreachable: 0, no_recent_success: 0, stale: 0, unavailable: 0,
   targets: [
     {
       id: 'db-a', display_name: 'Primary database', enabled: true, status: 'healthy', database_name: 'APPDB',
       database_role: 'PRIMARY', open_mode: 'READ WRITE', oracle_version: '19c', instance_name: 'APP1',
       last_identity_at: '2026-11-02T10:59:50Z', last_sample_at: '2026-11-02T10:59:40Z',
-      last_success_at: '2026-11-02T10:59:40Z', latest_run_status: 'success', latest_run_error_category: null,
+      last_success_at: '2026-11-02T10:59:40Z',
+      collection_groups: [
+        { group: 'identity', status: 'healthy', latest_run_status: 'success', latest_run_error_category: null, latest_run_at: '2026-11-02T10:59:50Z', interval_seconds: 30, last_success_at: '2026-11-02T10:59:50Z', next_attempt_at: '2026-11-02T11:00:20Z', consecutive_failures: 0 },
+        { group: 'workload', status: 'healthy', latest_run_status: 'success', latest_run_error_category: null, latest_run_at: '2026-11-02T10:59:40Z', interval_seconds: 20, last_success_at: '2026-11-02T10:59:40Z', next_attempt_at: '2026-11-02T11:00:00Z', consecutive_failures: 0 },
+      ],
       metrics: [
         { key: 'host.cpu_percent', value: '25.5', unit: 'percent', sampled_at: '2026-11-02T10:59:40Z', quality: 'valid' },
         { key: 'sessions.active', value: '3', unit: 'sessions', sampled_at: '2026-11-02T10:59:35Z', quality: 'observed' },
@@ -31,8 +35,12 @@ const overview: OverviewResponse = {
     {
       id: 'db-b', display_name: 'Secondary database', enabled: true, status: 'degraded', database_name: null,
       database_role: null, open_mode: null, oracle_version: null, instance_name: null,
-      last_identity_at: null, last_sample_at: null, last_success_at: null, latest_run_status: 'failed',
-      latest_run_error_category: 'network', metrics: [],
+      last_identity_at: null, last_sample_at: null, last_success_at: '2026-11-02T10:59:10Z',
+      collection_groups: [
+        { group: 'identity', status: 'healthy', latest_run_status: 'success', latest_run_error_category: null, latest_run_at: '2026-11-02T10:59:10Z', interval_seconds: 30, last_success_at: '2026-11-02T10:59:10Z', next_attempt_at: '2026-11-02T10:59:40Z', consecutive_failures: 0 },
+        { group: 'sessions', status: 'unreachable', latest_run_status: 'failed', latest_run_error_category: 'network', latest_run_at: '2026-11-02T10:59:45Z', interval_seconds: 15, last_success_at: null, next_attempt_at: '2026-11-02T11:00:15Z', consecutive_failures: 4 },
+      ],
+      metrics: [],
     },
   ],
   recent_failures: [{ database_id: 'db-b', display_name: 'Secondary database', group: 'sessions', failed_at: '2026-11-02T10:59:45Z', error_category: 'network' }],
@@ -71,6 +79,15 @@ describe('persisted fleet overview', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
     expect(within(targetCards).getByText('Healthy')).toBeInTheDocument()
     expect(within(targetCards).getByText('Degraded')).toBeInTheDocument()
+    const primaryCard = within(targetCards).getByRole('heading', { name: 'Primary database' }).closest('article')
+    expect(primaryCard).not.toBeNull()
+    expect(within(primaryCard as HTMLElement).getByText('Identity')).toBeInTheDocument()
+    expect(within(primaryCard as HTMLElement).getByText('30s')).toBeInTheDocument()
+    expect(within(primaryCard as HTMLElement).getByText('Baseline', { exact: false })).toBeInTheDocument()
+    const secondaryCard = within(targetCards).getByRole('heading', { name: 'Secondary database' }).closest('article')
+    expect(secondaryCard).not.toBeNull()
+    expect(within(secondaryCard as HTMLElement).getByText('4 failed')).toBeInTheDocument()
+    expect(within(secondaryCard as HTMLElement).getByText(/Sessions \(network\)/)).toBeInTheDocument()
     const failures = screen.getByRole('region', { name: 'Recent collection failures' })
     expect(within(failures).getByText('Secondary database')).toBeInTheDocument()
     expect(within(failures).getByText('network')).toBeInTheDocument()
@@ -107,7 +124,13 @@ describe('persisted fleet overview', () => {
   })
 
   it('guides administrators to register a target when the registry is empty', async () => {
-    renderOverview({ response: { ...overview, total_targets: 0, included_targets: 0, healthy: 0, unreachable: 0, targets: [], recent_failures: [] } })
+    renderOverview({ response: { ...overview, registered_targets: 0, enabled_targets: 0, included_targets: 0, healthy: 0, degraded: 0, targets: [], recent_failures: [] } })
     expect(await screen.findByText('Configure a database to begin collecting.')).toBeInTheDocument()
+  })
+
+  it('explains that disabled targets are excluded when none are enabled', async () => {
+    renderOverview({ response: { ...overview, registered_targets: 2, enabled_targets: 0, included_targets: 0, healthy: 0, degraded: 0, targets: [], recent_failures: [] } })
+    expect(await screen.findByText('Enable a registered target to begin collecting.')).toBeInTheDocument()
+    expect(screen.getByText(/excluded from the fleet snapshot/)).toBeInTheDocument()
   })
 })

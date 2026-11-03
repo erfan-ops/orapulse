@@ -34,6 +34,15 @@ from orapulse.schemas.metrics import MetricHistoryQuery
 from orapulse.services.metrics import cleanup_expired_storage, read_metric_history
 
 BASE = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
+_INTERVALS = {
+    "identity": 30,
+    "sessions": 15,
+    "workload": 20,
+    "waits": 45,
+    "memory": 60,
+    "storage": 300,
+    "top_sql": 60,
+}
 _ADMIN_PASSWORD = "test-only-history-admin-password"
 _VIEWER_PASSWORD = "a-placeholder-password-for-viewer-test"
 
@@ -314,10 +323,12 @@ def test_history_service_keeps_missing_values_gaps_and_peak_per_bucket(
             session,
             "history-service",
             _query(interval=20),
+            intervals=_INTERVALS,
         )
         response = result.response
         assert response.has_more is False
         assert response.series[0].unit == "percent"
+        assert response.series[0].expected_interval_seconds == 20
         assert [point.value for point in response.series[0].points] == [
             Decimal("5"),
             Decimal("98"),
@@ -343,7 +354,7 @@ def test_history_pagination_cursor_and_dimensions_are_stable(api_test_db: tuple[
     )
     with sessions() as session:
         query = _query(limit=2)
-        first = read_metric_history(session, "history-pages", query).response
+        first = read_metric_history(session, "history-pages", query, intervals=_INTERVALS).response
         assert first.has_more is True
         assert first.next_before is not None
         assert first.next_before_id is not None
@@ -352,7 +363,9 @@ def test_history_pagination_cursor_and_dimensions_are_stable(api_test_db: tuple[
             before=datetime.fromisoformat(first.next_before.replace("Z", "+00:00")),
             before_id=first.next_before_id,
         )
-        second = read_metric_history(session, "history-pages", second_query).response
+        second = read_metric_history(
+            session, "history-pages", second_query, intervals=_INTERVALS
+        ).response
         assert second.has_more is False
         assert [point.value for point in first.series[0].points] == [Decimal("3"), Decimal("4")]
         assert [point.value for point in second.series[0].points] == [Decimal("1"), Decimal("2")]
@@ -545,6 +558,7 @@ def test_history_api_rejects_invalid_inputs_and_missing_target(
         "keys=host.cpu_percent&from=2026-10-20T12:00:00Z&to=2026-12-01T12:00:00Z",
         valid + "&limit=999999",
         valid + "&interval=30&before=2026-10-20T12:30:00Z&before_id=" + "a" * 32,
+        valid + "&before=1700000000&before_id=" + "a" * 32,
     ):
         response = harness.client.get(f"/api/v1/databases/missing/metrics?{suffix}")
         assert response.status_code == 422

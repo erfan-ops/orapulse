@@ -70,7 +70,7 @@ describe('ECharts line option builder', () => {
 
   it('scales memory to GiB and preserves a single-point observation', () => {
     const bytes: MetricHistorySeries = {
-      key: 'memory.sga_bytes', dimension: null, unit: 'bytes', kind: 'gauge',
+      key: 'memory.sga_bytes', dimension: null, unit: 'bytes', kind: 'gauge', expected_interval_seconds: 60,
       points: [{ sampled_at: '2026-10-30T12:00:00Z', value: 2 ** 30, raw_value: 2 ** 30, unit: 'bytes', raw_unit: 'bytes', kind: 'gauge', quality: 'observed', dimension: null }],
     }
     const converted = metricSeriesFromHistory(bytes, 'SGA', CHART_PALETTES.light[0] ?? '#2a78d6')
@@ -80,6 +80,10 @@ describe('ECharts line option builder', () => {
     })
     expect(built.yAxis.name).toBe('GiB')
     expect(built.series[0]?.data).toEqual([[Date.parse('2026-10-30T12:00:00Z'), 1]])
+    // A lone observation needs a visible marker and a padded axis window to be readable.
+    expect(built.series[0]?.showSymbol).toBe(true)
+    expect(built.xAxis.min).toBe(Date.parse('2026-10-30T12:00:00Z') - 7.5 * 60_000)
+    expect(built.xAxis.max).toBe(Date.parse('2026-10-30T12:00:00Z') + 7.5 * 60_000)
   })
 
   it('formats a scaled GiB value in the tooltip and builds safe DOM text', () => {

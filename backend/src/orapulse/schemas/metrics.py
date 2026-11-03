@@ -92,6 +92,7 @@ class MetricHistorySeries(BaseModel):
     dimension: str | None
     unit: str
     kind: Literal["gauge", "counter"]
+    expected_interval_seconds: int
     points: list[MetricHistoryPoint]
 
 

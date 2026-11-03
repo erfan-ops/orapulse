@@ -60,21 +60,11 @@ class TargetAdapter(Protocol):
     ) -> TargetCollection: ...
 
 
-_INTERVAL_FIELDS: dict[MetricGroup, str] = {
-    MetricGroup.IDENTITY: "collector_identity_interval_seconds",
-    MetricGroup.SESSIONS: "collector_sessions_interval_seconds",
-    MetricGroup.WORKLOAD: "collector_workload_interval_seconds",
-    MetricGroup.WAITS: "collector_waits_interval_seconds",
-    MetricGroup.MEMORY: "collector_memory_interval_seconds",
-    MetricGroup.STORAGE: "collector_storage_interval_seconds",
-    MetricGroup.TOP_SQL: "collector_top_sql_interval_seconds",
-}
-
-
 def collection_intervals(settings: Settings) -> dict[MetricGroup, int]:
     """Return configured intervals keyed by fixed collector group."""
 
-    return {group: int(getattr(settings, field)) for group, field in _INTERVAL_FIELDS.items()}
+    configured = settings.collector_intervals
+    return {group: configured[group.value] for group in MetricGroup}
 
 
 def _target_connection(target: MonitoredTarget) -> TargetConnection:

@@ -41,6 +41,7 @@ def metric_history(
     database_id: str,
     authenticated: _Authenticated,
     session: _DbSession,
+    settings: _Settings,
     keys: Annotated[list[str], Query(min_length=1, max_length=MAX_HISTORY_METRICS)],
     start: Annotated[str, Query(alias="from")],
     end: Annotated[str, Query(alias="to")],
@@ -83,7 +84,12 @@ def metric_history(
     if target_exists is None:
         raise HTTPException(status_code=404, detail="Database not found")
     try:
-        return read_metric_history(session, database_id, query).response
+        return read_metric_history(
+            session,
+            database_id,
+            query,
+            intervals=settings.collector_intervals,
+        ).response
     except HistoryDownsamplingPaginationError:
         raise HTTPException(
             status_code=422,

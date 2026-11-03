@@ -29,3 +29,8 @@ class MonitoredTarget(Base):
     enabled: Mapped[bool] = mapped_column(OracleBoolean(), nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=False), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=False), nullable=False)
+
+
+# Oracle 19c rejects ``IS 1`` (ORA-00908), so enabled rows must use ``= 1``.
+# Keep this shared so collector discovery and the overview filter agree and stay compilable.
+ENABLED_TARGET = MonitoredTarget.enabled == True  # noqa: E712

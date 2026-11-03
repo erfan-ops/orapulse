@@ -30,6 +30,7 @@ from orapulse.schemas.diagnostics import (
     DiagnosticSnapshotQuery,
     TablespaceHistoryQuery,
     TopSqlSnapshotQuery,
+    encode_top_sql_sort_token,
 )
 from orapulse.services.diagnostics import (
     read_session_snapshot,
@@ -199,20 +200,39 @@ def test_diagnostic_snapshot_queries_require_complete_and_bounded_cursors() -> N
             DiagnosticSnapshotQuery.model_validate(data)
 
 
-def test_top_sql_continuation_preserves_original_sort_field() -> None:
+def test_top_sql_continuation_binds_original_sort_field() -> None:
+    sampled_at = utc_naive(datetime(2026, 10, 20, 12, 0))
+    token = encode_top_sql_sort_token(
+        sort_by="cpu_time_us",
+        sampled_at=sampled_at,
+        run_id="a" * 32,
+        snapshot_count=2,
+    )
     first = TopSqlSnapshotQuery.model_validate({"sort_by": "cpu_time_us", "limit": 1})
     assert first.sort_by == "cpu_time_us"
     continuation = TopSqlSnapshotQuery.model_validate(
         {
-            "sort_by": first.sort_by,
             "limit": 1,
             "offset": 1,
             "sampled_at": "2026-10-20T12:00:00Z",
             "run_id": "a" * 32,
             "snapshot_count": 2,
+            "sort_token": token,
         }
     )
-    assert continuation.sort_by == first.sort_by
+    assert continuation.sort_by == "cpu_time_us"
+    explicit_match = TopSqlSnapshotQuery.model_validate(
+        {
+            "sort_by": "cpu_time_us",
+            "limit": 1,
+            "offset": 1,
+            "sampled_at": "2026-10-20T12:00:00Z",
+            "run_id": "a" * 32,
+            "snapshot_count": 2,
+            "sort_token": token,
+        }
+    )
+    assert explicit_match.sort_by == "cpu_time_us"
     for data in (
         {
             "limit": 1,
@@ -222,12 +242,52 @@ def test_top_sql_continuation_preserves_original_sort_field() -> None:
             "snapshot_count": 2,
         },
         {
+            "sort_by": "elapsed_time_us",
+            "limit": 1,
+            "offset": 1,
+            "sampled_at": "2026-10-20T12:00:00Z",
+            "run_id": "a" * 32,
+            "snapshot_count": 2,
+            "sort_token": token,
+        },
+        {
+            "limit": 1,
+            "offset": 1,
+            "sampled_at": "2026-10-20T12:00:00Z",
+            "run_id": "b" * 32,
+            "snapshot_count": 2,
+            "sort_token": token,
+        },
+        {
+            "limit": 1,
+            "offset": 1,
+            "sampled_at": "2026-10-20T12:00:00Z",
+            "run_id": "a" * 32,
+            "snapshot_count": 2,
+            "sort_token": "not-a-token",
+        },
+        {
+            "limit": 1,
+            "offset": 1,
+            "sampled_at": "2026-10-20T12:00:00Z",
+            "run_id": "a" * 32,
+            "snapshot_count": 2,
+            "sort_token": "sort_by",  # too short for a token payload
+        },
+        {
             "sort_by": "sql_text",
             "limit": 1,
             "offset": 1,
             "sampled_at": "2026-10-20T12:00:00Z",
             "run_id": "a" * 32,
             "snapshot_count": 2,
+            "sort_token": token,
+        },
+        {
+            "sort_by": "cpu_time_us",
+            "limit": 1,
+            "offset": 0,
+            "sort_token": token,
         },
     ):
         with pytest.raises(ValidationError):
@@ -332,7 +392,9 @@ def test_snapshot_pagination_is_pinned_to_original_run_and_reports_expiration(
         latest = repository.latest_sessions("diagnostics-pages", limit=1)
         assert latest.run_id == older_run
         assert latest.has_more is True
-        first_page = read_session_snapshot(session, "diagnostics-pages", limit=1)
+        first_page = read_session_snapshot(
+            session, "diagnostics-pages", expected_interval_seconds=15, limit=1
+        )
         pinned_run = first_page.run_id
         assert pinned_run == older_run
         assert first_page.sampled_at == utc_iso(utc_naive(BASE + timedelta(minutes=1)))
@@ -343,6 +405,7 @@ def test_snapshot_pagination_is_pinned_to_original_run_and_reports_expiration(
         continued = read_session_snapshot(
             session,
             "diagnostics-pages",
+            expected_interval_seconds=15,
             limit=1,
             offset=1,
             sampled_at=utc_naive(
@@ -398,8 +461,11 @@ def test_snapshot_services_preserve_decimal_and_omit_sql_text_fields(
     run_id = _add_run(sessions, "diagnostics-safe", finished_at=BASE, group="sessions")
     _add_snapshot(sessions, "diagnostics-safe", run_id=run_id, sampled_at=BASE)
     with sessions() as session:
-        snapshot = read_session_snapshot(session, "diagnostics-safe", limit=10)
+        snapshot = read_session_snapshot(
+            session, "diagnostics-safe", expected_interval_seconds=15, limit=10
+        )
         encoded = snapshot.model_dump_json()
+        assert snapshot.expected_interval_seconds == 15
         assert "sql_text" not in encoded
         assert "bind_values" not in encoded
         assert "abc123" in encoded  # SQL ID is a bounded operational identifier.
@@ -507,27 +573,36 @@ def test_diagnostics_api_auth_roles_bounds_and_no_sensitive_columns(
         assert "bind_values" not in response.text
         assert "test-only-ciphertext" not in response.text
 
-    top = harness.client.get("/api/v1/databases/diagnostics-api/top-sql?sort_by=cpu_time_us")
+    sessions_page = harness.client.get("/api/v1/databases/diagnostics-api/sessions")
+    assert sessions_page.json()["expected_interval_seconds"] == 15
+    top = harness.client.get(
+        "/api/v1/databases/diagnostics-api/top-sql?sort_by=cpu_time_us&limit=1"
+    )
     assert top.status_code == 200
     assert top.json()["sort_by"] == "cpu_time_us"
+    assert top.json()["has_more"] is True
+    sort_token = top.json()["next_sort_token"]
+    assert isinstance(sort_token, str) and sort_token
     top_continuation = harness.client.get(
         "/api/v1/databases/diagnostics-api/top-sql",
         params={
-            "sort_by": "cpu_time_us",
-            "sampled_at": utc_iso(BASE),
-            "run_id": run_id,
-            "snapshot_count": 2,
+            "sampled_at": top.json()["sampled_at"],
+            "run_id": top.json()["run_id"],
+            "snapshot_count": top.json()["snapshot_count"],
             "offset": 1,
+            "sort_token": sort_token,
         },
     )
     assert top_continuation.status_code == 200
     assert top_continuation.json()["sort_by"] == "cpu_time_us"
+    assert top_continuation.json()["has_more"] is False
+    assert top_continuation.json()["next_sort_token"] is None
     top_missing_sort = harness.client.get(
         "/api/v1/databases/diagnostics-api/top-sql",
         params={
-            "sampled_at": utc_iso(BASE),
-            "run_id": run_id,
-            "snapshot_count": 2,
+            "sampled_at": top.json()["sampled_at"],
+            "run_id": top.json()["run_id"],
+            "snapshot_count": top.json()["snapshot_count"],
             "offset": 1,
         },
     )
@@ -536,14 +611,25 @@ def test_diagnostics_api_auth_roles_bounds_and_no_sensitive_columns(
         "/api/v1/databases/diagnostics-api/top-sql",
         params={
             "sort_by": "elapsed_time_us",
-            "sampled_at": utc_iso(BASE),
-            "run_id": run_id,
-            "snapshot_count": 2,
+            "sampled_at": top.json()["sampled_at"],
+            "run_id": top.json()["run_id"],
+            "snapshot_count": top.json()["snapshot_count"],
             "offset": 1,
+            "sort_token": sort_token,
         },
     )
-    assert top_changed_sort.status_code == 200
-    assert top_changed_sort.json()["sort_by"] == "elapsed_time_us"
+    assert top_changed_sort.status_code == 422
+    top_swapped_cursor = harness.client.get(
+        "/api/v1/databases/diagnostics-api/top-sql",
+        params={
+            "sampled_at": top.json()["sampled_at"],
+            "run_id": "c" * 32,
+            "snapshot_count": top.json()["snapshot_count"],
+            "offset": 1,
+            "sort_token": sort_token,
+        },
+    )
+    assert top_swapped_cursor.status_code == 422
     assert (
         harness.client.get("/api/v1/databases/diagnostics-api/top-sql?sort_by=sql_text").status_code
         == 422

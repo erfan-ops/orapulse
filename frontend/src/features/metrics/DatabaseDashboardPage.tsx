@@ -56,20 +56,10 @@ const WORKLOAD_OPTIONS: { key: (typeof BASE_METRIC_KEYS)[number]; label: string 
   { key: 'workload.user_rollbacks', label: 'User rollbacks / second' },
 ]
 
-const METRIC_STALE_AFTER: Record<(typeof BASE_METRIC_KEYS)[number], number> = {
-  'host.cpu_percent': 90_000,
-  'sessions.active': 60_000,
-  'sessions.inactive': 60_000,
-  'sessions.other': 60_000,
-  'memory.sga_bytes': 180_000,
-  'memory.pga_allocated_bytes': 180_000,
-  'memory.pga_inuse_bytes': 180_000,
-  'workload.logical_reads': 90_000,
-  'workload.physical_reads': 90_000,
-  'workload.redo_bytes': 90_000,
-  'workload.user_commits': 90_000,
-  'workload.user_rollbacks': 90_000,
-}
+const STALE_INTERVAL_MULTIPLIER = 2
+// Matches the scheduler margin: two missed cycles plus jitter and a small processing allowance.
+const STALE_MARGIN_SECONDS = 10
+const FALLBACK_STALE_AFTER_MS = 60_000
 
 const RANGE_UNAVAILABLE_REASON = 'Longer ranges need safe full-window aggregation from the API. Only 15 minutes, 1 hour, and 6 hours are currently available.'
 
@@ -105,19 +95,48 @@ function newestSampleTime(series: readonly MetricHistorySeries[]): string | null
   return newest
 }
 
-function conservativeFreshnessTime(
+function staleAfterMilliseconds(expectedIntervalSeconds: number): number {
+  return (STALE_INTERVAL_MULTIPLIER * expectedIntervalSeconds + STALE_MARGIN_SECONDS) * 1_000
+}
+
+interface ChartFreshness {
+  time: string | null
+  staleAfterMs: number
+  stale: boolean
+}
+
+function chartFreshness(
   responses: ReadonlyMap<string, MetricHistoryResponse | undefined>,
   targetIds: readonly string[],
   key: string,
-): string | null {
-  const targetTimes = targetIds.flatMap((targetId) => {
-    const response = responses.get(targetId)
-    const matching = response?.series.filter((series) => series.key === key) ?? []
+  now: number,
+): ChartFreshness {
+  let oldest: string | null = null
+  let staleAfterMs: number | null = null
+  let missingTarget = false
+  for (const targetId of targetIds) {
+    const matching = responses.get(targetId)?.series.filter((series) => series.key === key) ?? []
+    if (matching.length === 0) {
+      missingTarget = true
+      continue
+    }
+    for (const series of matching) {
+      const threshold = staleAfterMilliseconds(series.expected_interval_seconds)
+      staleAfterMs = staleAfterMs === null ? threshold : Math.min(staleAfterMs, threshold)
+    }
     const sampleTime = newestSampleTime(matching)
-    return sampleTime ? [sampleTime] : []
-  })
-  if (targetTimes.length === 0) return null
-  return targetTimes.reduce((oldest, sampleTime) => Date.parse(sampleTime) < Date.parse(oldest) ? sampleTime : oldest)
+    if (!sampleTime) {
+      missingTarget = true
+      continue
+    }
+    if (oldest === null || Date.parse(sampleTime) < Date.parse(oldest)) oldest = sampleTime
+  }
+  const threshold = staleAfterMs ?? FALLBACK_STALE_AFTER_MS
+  return {
+    time: oldest,
+    staleAfterMs: threshold,
+    stale: missingTarget || (oldest !== null && now - Date.parse(oldest) > threshold),
+  }
 }
 
 function historyError(error: unknown): { title: string; description: string } {
@@ -331,9 +350,7 @@ export function DatabaseDashboardPage({ comparisonIds = [], onDatabaseSelect }: 
         area,
       })
     const option = chartOption
-    const freshnessTime = conservativeFreshnessTime(displayedResponses, chartTargetIds, key)
-    const staleAfterMs = METRIC_STALE_AFTER[key]
-    const stale = freshnessTime !== null && now - Date.parse(freshnessTime) > staleAfterMs
+    const freshness = chartFreshness(displayedResponses, chartTargetIds, key, now)
     const missingText = model.noSampleTargets.length > 0 && model.noSampleTargets.length < chartTargetIds.length
       ? ` No samples in this range for: ${model.noSampleTargets.join(', ')}.`
       : ''
@@ -350,9 +367,9 @@ export function DatabaseDashboardPage({ comparisonIds = [], onDatabaseSelect }: 
       loading={loading}
       refreshing={refreshing}
       error={chartError}
-      stale={stale}
-      freshnessTime={freshnessTime}
-      freshnessStaleAfterMs={staleAfterMs}
+      stale={freshness.stale}
+      freshnessTime={freshness.time}
+      freshnessStaleAfterMs={freshness.staleAfterMs}
       durationMilliseconds={durationMilliseconds}
       onRetry={retryHistory}
     />

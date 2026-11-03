@@ -20,6 +20,7 @@ from orapulse.schemas.diagnostics import (
     TopSqlObservation,
     TopSqlSnapshotResponse,
     TopSqlSort,
+    encode_top_sql_sort_token,
 )
 
 
@@ -62,6 +63,7 @@ def read_session_snapshot(
     session: Session,
     target_id: str,
     *,
+    expected_interval_seconds: int,
     limit: int,
     offset: int = 0,
     sampled_at: datetime | None = None,
@@ -81,6 +83,7 @@ def read_session_snapshot(
         sampled_at=_snapshot_timestamp(result.sampled_at),
         run_id=result.run_id,
         snapshot_count=result.row_count if result.run_id is not None else None,
+        expected_interval_seconds=expected_interval_seconds,
         rows=[_session_observation(row) for row in result.rows],
         offset=result.offset,
         next_offset=result.next_offset,
@@ -168,6 +171,19 @@ def read_top_sql_snapshot(
         run_id=run_id,
         snapshot_count=snapshot_count,
     )
+    next_sort_token = (
+        encode_top_sql_sort_token(
+            sort_by=sort_by,
+            sampled_at=result.sampled_at,
+            run_id=result.run_id,
+            snapshot_count=result.row_count,
+        )
+        if result.has_more
+        and result.sampled_at is not None
+        and result.run_id is not None
+        and result.row_count is not None
+        else None
+    )
     return TopSqlSnapshotResponse(
         database_id=target_id,
         sampled_at=_snapshot_timestamp(result.sampled_at),
@@ -191,6 +207,7 @@ def read_top_sql_snapshot(
         ],
         offset=result.offset,
         next_offset=result.next_offset,
+        next_sort_token=next_sort_token,
         has_more=result.has_more,
         row_count=result.row_count,
     )

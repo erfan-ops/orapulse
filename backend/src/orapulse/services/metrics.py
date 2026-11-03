@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -116,6 +117,8 @@ def read_metric_history(
     session: Session,
     target_id: str,
     query: MetricHistoryQuery,
+    *,
+    intervals: Mapping[str, int],
 ) -> HistoryResult:
     """Read one page, downsampling each bounded metric/dimension series."""
 
@@ -139,6 +142,7 @@ def read_metric_history(
     response_series: list[MetricHistorySeries] = []
     for metric_key in query.keys:
         definition = METRIC_DEFINITIONS[metric_key]
+        expected_interval = intervals[definition.group.value]
         dimensions = grouped.get(metric_key, {})
         if not dimensions:
             response_series.append(
@@ -147,6 +151,7 @@ def read_metric_history(
                     dimension=None,
                     unit=definition.unit,
                     kind=_kind(definition.kind),
+                    expected_interval_seconds=expected_interval,
                     points=[],
                 )
             )
@@ -164,6 +169,7 @@ def read_metric_history(
                     dimension=_dimension,
                     unit=unit or definition.unit,
                     kind=_kind(kind),
+                    expected_interval_seconds=expected_interval,
                     points=points,
                 )
             )
