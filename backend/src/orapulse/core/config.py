@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     collector_jitter_seconds: float = Field(default=3.0, ge=0, le=60)
     collector_failure_backoff_base_seconds: int = Field(default=15, ge=1, le=900)
     collector_failure_backoff_max_seconds: int = Field(default=900, ge=1, le=3600)
-    collector_concurrency: int = Field(default=4, ge=1, le=8)
+    collector_concurrency: int = Field(default=6, ge=1, le=8)
     collector_lease_seconds: int = Field(default=60, ge=15, le=3600)
     collector_poll_interval_seconds: int = Field(default=1, ge=1, le=30)
     collector_max_rows: int = Field(default=50, ge=1, le=200)

@@ -106,6 +106,15 @@ def test_all_collector_sql_is_fixed_read_only_and_excludes_history_pack_views() 
     )
 
 
+def test_collector_sql_orders_by_aliases_instead_of_repeating_aggregates() -> None:
+    """Oracle 19c rejects a repeated group function in ORDER BY with ORA-00935."""
+
+    statements = [query.statement.text for parts in GROUP_QUERY_PARTS.values() for query in parts]
+
+    assert all("ORDER BY SUM(" not in statement.upper() for statement in statements)
+    assert "ORDER BY time_waited DESC" in GROUP_QUERY_PARTS[MetricGroup.WAITS][0].statement.text
+
+
 def test_workload_collection_maps_busy_and_idle_counters_without_trimming_suffix() -> None:
     logical_reads = {"name": "session logical reads", "value": 250}
     connection = _FakeConnection([[_identity_row()], [logical_reads], _cpu_rows()])

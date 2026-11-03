@@ -327,7 +327,7 @@ GROUP_QUERY_PARTS: dict[MetricGroup, tuple[MetricQuery, ...]] = {
                 "SELECT wait_class, SUM(time_waited) AS time_waited, "
                 "SUM(total_waits) AS total_waits "
                 "FROM v$system_wait_class WHERE wait_class <> 'Idle' GROUP BY wait_class "
-                "ORDER BY SUM(time_waited) DESC FETCH FIRST 20 ROWS ONLY"
+                "ORDER BY time_waited DESC FETCH FIRST 20 ROWS ONLY"
             ),
         ),
     ),

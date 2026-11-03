@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -41,7 +41,7 @@ from orapulse.oracle.errors import (
 from orapulse.oracle.metrics import MetricGroup, MetricValue, safe_text
 from orapulse.worker.repository import persist_collection, utc_naive
 
-log = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 
 class TargetAdapter(Protocol):
@@ -465,10 +465,8 @@ def collect_target_group(
         session.commit()
         log.warning(
             "Oracle metric group collection failed",
-            extra={
-                "target_id": target.id,
-                "group": group.value,
-                "error_type": type(error).__name__,
-            },
+            target_id=target.id,
+            group=group.value,
+            error_type=type(error).__name__,
         )
         return run

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import random
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -10,6 +9,7 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
+import structlog
 from sqlalchemy.exc import SQLAlchemyError
 
 from orapulse.core.config import Settings
@@ -27,7 +27,7 @@ from orapulse.worker.repository import (
 )
 from orapulse.worker.service import TargetAdapter, collect_target_group, collection_intervals
 
-log = logging.getLogger(__name__)
+log = structlog.get_logger(__name__)
 
 
 class CollectorScheduler:
@@ -54,6 +54,9 @@ class CollectorScheduler:
         self._active_targets: set[str] = set()
         self._local_failures: dict[tuple[str, MetricGroup], int] = {}
         self._local_not_before: dict[tuple[str, MetricGroup], float] = {}
+        self._lease_wait_logged = False
+        self._known_target_count: int | None = None
+        self._first_success_logged = False
 
     def run(self, stop_event: Event) -> None:
         """Run until asked to stop, releasing the database lease after active work drains."""
@@ -74,8 +77,21 @@ class CollectorScheduler:
                     except SQLAlchemyError as error:
                         self._log_store_error("acquire", error)
                     if owns_lease:
+                        self._lease_wait_logged = False
                         next_renewal = now_monotonic + self._settings.collector_lease_seconds / 3
+                        log.info(
+                            "Collector lease acquired; scheduled collection is active",
+                            owner_id=self._owner_id,
+                            concurrency=self._settings.collector_concurrency,
+                            poll_interval_seconds=self._settings.collector_poll_interval_seconds,
+                        )
                     else:
+                        if not self._lease_wait_logged:
+                            log.info(
+                                "Collector lease is held elsewhere; waiting to become active",
+                                owner_id=self._owner_id,
+                            )
+                            self._lease_wait_logged = True
                         stop_event.wait(self._settings.collector_poll_interval_seconds)
                         continue
 
@@ -135,6 +151,12 @@ class CollectorScheduler:
         try:
             with self._sessions() as session:
                 targets = active_targets(session)
+                if len(targets) != self._known_target_count:
+                    self._known_target_count = len(targets)
+                    log.info(
+                        "Collector target discovery changed",
+                        enabled_targets=len(targets),
+                    )
                 intervals = collection_intervals(self._settings)
                 for target in targets:
                     groups = due_groups(session, target.id, intervals, now=instant)
@@ -171,6 +193,12 @@ class CollectorScheduler:
             self._pending[key] = future
             self._active_targets.add(target_id)
             submitted += 1
+            log.debug(
+                "Collector group dispatched",
+                target_id=target_id,
+                group=group.value,
+                jitter_seconds=round(jitter, 1),
+            )
 
     def _collect_after_jitter(
         self,
@@ -220,19 +248,25 @@ class CollectorScheduler:
                 self._local_not_before[key] = monotonic() + delay
                 log.warning(
                     "Collector task failed outside its group boundary",
-                    extra={
-                        "target_id": target_id,
-                        "group": group.value,
-                        "error_type": type(error).__name__,
-                    },
+                    target_id=target_id,
+                    group=group.value,
+                    error_type=type(error).__name__,
                 )
             else:
                 self._local_failures.pop(key, None)
                 self._local_not_before.pop(key, None)
+                if not self._first_success_logged:
+                    self._first_success_logged = True
+                    log.info(
+                        "First metric group collected",
+                        target_id=target_id,
+                        group=group.value,
+                    )
 
     @staticmethod
     def _log_store_error(action: str, error: Exception) -> None:
         log.warning(
             "Collector central-store operation failed",
-            extra={"action": action, "error_type": type(error).__name__},
+            action=action,
+            error_type=type(error).__name__,
         )

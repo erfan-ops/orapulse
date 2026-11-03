@@ -6,9 +6,12 @@ import signal
 import sys
 from threading import Event
 
+import structlog
 import uvicorn
 
 from orapulse.core.config import get_settings
+
+log = structlog.get_logger(__name__)
 
 
 def run_api() -> None:
@@ -47,6 +50,13 @@ def run_collector() -> None:
         raise SystemExit(2)
 
     configure_logging(settings.log_level)
+    log.info(
+        "OraPulse collector process started",
+        environment=settings.environment,
+        concurrency=settings.collector_concurrency,
+        poll_interval_seconds=settings.collector_poll_interval_seconds,
+        intervals=settings.collector_intervals,
+    )
     stop_event = Event()
 
     def request_stop(signum: int, frame: object) -> None:
@@ -73,3 +83,4 @@ def run_collector() -> None:
     finally:
         manager.close()
         engine.dispose()
+        log.info("OraPulse collector process stopped")

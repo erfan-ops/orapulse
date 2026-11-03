@@ -73,6 +73,8 @@ For production, create a dedicated least-privilege monitoring user and grant onl
 | Temporary usage | `V$TEMP_SPACE_HEADER` | Collected independently; can degrade if view/columns are unavailable. |
 | Top SQL counters | `V$SQLSTATS` | Row-limited shared-pool SQL ID/counters only; SQL text and binds are excluded. |
 
+The exact statements, grouped by collection group with their binds and row limits, are listed in [`target-collection-queries.sql`](target-collection-queries.sql) together with read-only grant checks the target administrator can run.
+
 The collector runs fixed `SELECT` statements over manager-controlled read-only transactions. Each query is isolated: a missing grant or unsupported view is recorded as a capability state without discarding successful sibling data. Review [Metrics and Collection](metrics.md) for interval defaults, units, derivations, bounds, and limitations. Do not run migrations as SYS; do not switch to SYS or grant privileges as a fallback when a monitored view is unavailable.
 
 ## Applying schema migrations
