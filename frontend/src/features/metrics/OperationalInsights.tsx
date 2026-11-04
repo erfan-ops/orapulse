@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Database, HardDrive, Hourglass, ListOrdered, ShieldAlert } from 'lucide-react'
 import { ApiError, api } from '../../api/client'
-import type { MetricHistoryPoint, MetricHistoryResponse, MetricHistorySeries, SessionDiagnostic, TopSqlSort } from '../../api/client'
+import type { MetricHistoryPoint, MetricHistoryResponse, MetricHistorySeries, SessionDiagnostic, TopSqlObservation, TopSqlSort } from '../../api/client'
 import { StatusState } from '../../components/StatusState'
 import { SortableTable } from '../../components/SortableTable'
 import type { TableColumn } from '../../components/SortableTable'
@@ -16,6 +16,8 @@ import { useMetricHistoryQueries } from './useMetricHistory'
 
 const STALE_INTERVAL_MULTIPLIER = 2
 const STALE_MARGIN_SECONDS = 10
+const SESSION_PAGE_SIZE = 25
+const TOP_SQL_PAGE_SIZE = 25
 
 const TOP_SQL_OPTIONS: { key: TopSqlSort; label: string; unit: string }[] = [
   { key: 'elapsed_time_us', label: 'Elapsed time rate', unit: 'microseconds_per_second' },
@@ -153,6 +155,26 @@ function statusForError(error: unknown): { title: string; description: string } 
   return { title: 'Persisted data is unavailable', description: 'Could not read this complete persisted view from the OraPulse API. Retry the request.' }
 }
 
+const CAPABILITY_STATUS_DESCRIPTIONS: Record<string, string> = {
+  insufficient_privileges: 'The monitoring identity was denied a privilege required by this fixed source.',
+  unsupported_version: 'The monitored Oracle version does not support this fixed source statement.',
+  view_unavailable: 'The fixed source view or one of its required columns is unavailable on the target.',
+  connection_failed: 'The collector could not reach this target while running this collection group.',
+  unavailable: 'The collector reported this fixed source as unavailable.',
+}
+
+function capabilityNotice(
+  status: string | null | undefined,
+  errorCategory: string | null | undefined,
+): { title: string; description: string } | null {
+  if (!status || status === 'available') return null
+  const description = CAPABILITY_STATUS_DESCRIPTIONS[status] ?? 'The collector reported this fixed source as unavailable.'
+  return {
+    title: `Collector capability: ${status.replaceAll('_', ' ')}`,
+    description: `${description}${errorCategory && errorCategory !== status ? ` Recorded category: ${errorCategory.replaceAll('_', ' ')}.` : ''} Any rows shown are from an earlier successful capture.`,
+  }
+}
+
 function withCollectionGapMarkers(series: LineChartSeries, intervalSeconds: number | null | undefined): LineChartSeries {
   const ordered = [...series.points].sort((left, right) => Date.parse(left.sampledAt) - Date.parse(right.sampledAt))
   if (ordered.length < 2 || intervalSeconds === null || intervalSeconds === undefined) return { ...series, points: ordered }
@@ -286,13 +308,32 @@ function sqlRankingRows(history: MetricHistoryResponse | undefined, key: string)
   })
 }
 
+interface SessionIdentity {
+  sampledAt: string
+  runId: string | null
+  snapshotCount: number | null
+}
+
+function sessionIdentity(data: { sampled_at: string | null; run_id: string | null; snapshot_count: number | null } | undefined): SessionIdentity | null {
+  return data?.sampled_at ? { sampledAt: data.sampled_at, runId: data.run_id, snapshotCount: data.snapshot_count } : null
+}
+
 function SessionDiagnostics({ databaseId }: { databaseId: string }) {
+  const [page, setPage] = useState<{ offset: number; identity: SessionIdentity | null }>({ offset: 0, identity: null })
   const snapshot = useQuery({
-    queryKey: ['diagnostics', databaseId, 'sessions'],
-    queryFn: ({ signal }) => api.getSessions(databaseId, { limit: 200 }, signal),
+    queryKey: ['diagnostics', databaseId, 'sessions', page],
+    queryFn: ({ signal }) => api.getSessions(databaseId, {
+      limit: SESSION_PAGE_SIZE,
+      offset: page.offset,
+      ...(page.identity ? {
+        sampled_at: page.identity.sampledAt,
+        ...(page.identity.runId ? { run_id: page.identity.runId } : {}),
+        ...(page.identity.snapshotCount !== null ? { snapshot_count: page.identity.snapshotCount } : {}),
+      } : {}),
+    }, signal),
     enabled: databaseId.length > 0,
     staleTime: 10_000,
-    refetchInterval: 15_000,
+    refetchInterval: page.identity ? false : 15_000,
     retry: false,
   })
   const sampleTime = snapshot.data?.sampled_at ?? null
@@ -302,29 +343,151 @@ function SessionDiagnostics({ databaseId }: { databaseId: string }) {
     const timer = window.setInterval(() => setNow(Date.now()), 15_000)
     return () => window.clearInterval(timer)
   }, [])
+  // A pinned page keeps reading the snapshot the pagination started from.
   const stale = sampleTime !== null
     && expectedIntervalSeconds !== null
     && now - Date.parse(sampleTime) > staleAfterMilliseconds(expectedIntervalSeconds)
   const snapshotRows = snapshot.data?.rows ?? []
+  const blockingPairs = snapshot.data?.blocking_pairs ?? []
   const loading = snapshot.isLoading || snapshot.isPlaceholderData
   const issue = snapshot.error ? statusForError(snapshot.error) : null
+  const capability = capabilityNotice(snapshot.data?.capability_status, snapshot.data?.capability_error)
+  const total = snapshot.data?.row_count ?? 0
+  const nextOffset = snapshot.data?.next_offset ?? null
+  const goNext = () => {
+    if (nextOffset === null) return
+    setPage({ offset: nextOffset, identity: page.identity ?? sessionIdentity(snapshot.data) })
+  }
+  const goPrevious = () => {
+    const previousOffset = Math.max(0, page.offset - SESSION_PAGE_SIZE)
+    setPage(previousOffset === 0
+      ? { offset: 0, identity: null }
+      : { offset: previousOffset, identity: page.identity ?? sessionIdentity(snapshot.data) })
+  }
   return <section className="metric-dashboard__section" aria-labelledby="metric-dashboard-session-detail-title">
     <header className="metric-dashboard__section-heading">
-      <div><p className="eyebrow">ADMIN DIAGNOSTICS</p><h2 id="metric-dashboard-session-detail-title">Sampled sessions and blockers</h2><p>Persisted Admin-only rows for active or blocked user sessions; this bounded sample is not a complete session inventory.</p></div>
-      {sampleTime && <span className={`insight-freshness ${stale ? 'insight-freshness--stale' : ''}`}><span className="status-indicator" />{stale ? 'Stale sample' : 'Latest sample'} · {formatLocalTimestamp(sampleTime, 6 * 60 * 60_000)} local</span>}
+      <div><p className="eyebrow">ADMIN DIAGNOSTICS</p><h2 id="metric-dashboard-session-detail-title">Sampled sessions and blockers</h2><p>Persisted Admin-only rows for active or blocked user sessions; this bounded sample is not a complete session inventory. Serial numbers are not collected.</p></div>
+      {sampleTime && <span className={`insight-freshness ${stale ? 'insight-freshness--stale' : ''}`}><span className="status-indicator" />{page.identity ? 'Pinned sample' : stale ? 'Stale sample' : 'Latest sample'} · {formatLocalTimestamp(sampleTime, 6 * 60 * 60_000)} local</span>}
     </header>
     <section className="panel metric-diagnostics-panel" aria-label="Sampled sessions and blocking details">
       {loading ? <StatusState kind="loading" title="Loading persisted session sample">Reading SQL-text-free diagnostic rows from the central store.</StatusState>
         : issue && snapshotRows.length === 0 ? <StatusState kind="error" title={issue.title} action={() => void snapshot.refetch()}>{issue.description}</StatusState>
-          : snapshotRows.length === 0 ? <StatusState kind="empty" title="No sampled active or blocked sessions">The latest persisted diagnostic run contains no rows in its bounded active-or-blocked session selection.</StatusState>
+          : snapshotRows.length === 0 ? (capability
+            ? <StatusState kind="error" title={capability.title}>{capability.description}</StatusState>
+            : <StatusState kind="empty" title="No sampled active or blocked sessions">The latest persisted diagnostic run contains no rows in its bounded active-or-blocked session selection.</StatusState>)
             : <>
-              {stale && <StatusState kind="stale" title="Latest session sample is stale">Prior rows remain visible; the collector's session group is expected every {expectedIntervalSeconds ?? '?'} seconds on its configured cadence.</StatusState>}
+              {capability && <StatusState kind="stale" title={capability.title}>{capability.description}</StatusState>}
+              {stale && <StatusState kind="stale" title={page.identity ? 'Pinned session sample is older than the collection cadence' : 'Latest session sample is stale'}>Prior rows remain visible; the collector's session group is expected every {expectedIntervalSeconds ?? '?'} seconds on its configured cadence.</StatusState>}
               {issue && <StatusState kind="stale" title="Refresh failed; showing prior session rows">{issue.description}</StatusState>}
-              <SortableTable label="Sampled session diagnostics" rows={snapshotRows} columns={SESSION_COLUMNS} rowKey={(row) => String(row.sid)} pageSize={20} emptyMessage="No session rows were recorded." />
-              <p className="metric-insight__note">{snapshot.data?.rows.length ?? 0} rows on this page; {snapshot.data?.row_count ?? 0} rows in the persisted snapshot. SQL text and bind values are not returned.</p>
+              <SortableTable label="Sampled session diagnostics" rows={snapshotRows} columns={SESSION_COLUMNS} rowKey={(row) => String(row.sid)} pagination="none" emptyMessage="No session rows were recorded." />
+              <div className="diagnostics-pager">
+                <span>{total === 0 ? 'No rows' : `${page.offset + 1}–${Math.min(page.offset + SESSION_PAGE_SIZE, total)} of ${total} rows in this snapshot`}</span>
+                <div>
+                  <button type="button" className="secondary-button secondary-button--small" onClick={goPrevious} disabled={page.offset === 0 || snapshot.isFetching}>Previous</button>
+                  <button type="button" className="secondary-button secondary-button--small" onClick={goNext} disabled={nextOffset === null || snapshot.isFetching}>Next</button>
+                  {page.identity ? <button type="button" className="text-button" onClick={() => setPage({ offset: 0, identity: null })}>Return to latest</button> : null}
+                </div>
+              </div>
+              <p className="metric-insight__note">{snapshotRows.length} rows on this page; {total} rows in the bounded persisted snapshot. SQL text and bind values are not returned. Sorting applies to the current page only.</p>
             </>}
     </section>
+    {!loading && blockingPairs.length > 0 && <section className="panel metric-diagnostics-panel" aria-label="Blocker to waiter relationships">
+      <div className="panel__heading"><div><p className="eyebrow">BLOCKING RELATIONSHIPS</p><h2>Blockers and waiters in this snapshot</h2><p className="panel__subtitle">Each row is one waiter with a recorded blocking SID. Root is found by following the recorded chain within the same bounded snapshot; it is not a live lock-tree query.</p></div></div>
+      <div className="target-table-wrap">
+        <table className="target-table" aria-label="Blocker to waiter relationships">
+          <thead><tr><th scope="col">Waiter SID</th><th scope="col">Waiter user</th><th scope="col">Waiter SQL ID</th><th scope="col">Wait (s)</th><th scope="col">Blocker SID</th><th scope="col">Blocker user</th><th scope="col">Blocker status</th><th scope="col">Root SID</th></tr></thead>
+          <tbody>
+            {blockingPairs.map((pair) => <tr key={`${pair.waiter_sid}:${pair.blocker_sid}`}>
+              <td>{pair.waiter_sid}</td>
+              <td>{pair.waiter_username ?? 'Unavailable'}</td>
+              <td>{pair.waiter_sql_id ?? '—'}</td>
+              <td>{pair.waiter_seconds_in_wait ?? '—'}</td>
+              <td>{pair.blocker_sid}{pair.blocker_in_sample ? null : <span className="diagnostics-pair__flag"> not in sample</span>}</td>
+              <td>{pair.blocker_username ?? 'Unavailable'}</td>
+              <td>{pair.blocker_status ?? 'Unavailable'}</td>
+              <td>{pair.root_blocker_sid}{pair.root_blocker_sid !== pair.blocker_sid ? ' (chain)' : null}</td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+      <p className="metric-insight__note">Blocker relationships describe the recorded sample only. OraPulse does not kill sessions or resolve locks; no remediation commands are provided.</p>
+    </section>}
   </section>
+}
+
+const integerFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })
+
+function formatSqlInteger(value: string | null): string {
+  if (value === null) return 'Unavailable'
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? integerFormat.format(parsed) : value
+}
+
+function formatMicroseconds(value: string | null): string {
+  if (value === null) return 'Unavailable'
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? `${integerFormat.format(parsed)} µs` : value
+}
+
+/**
+ * Bounded and paginated current shared-pool statistics for one ranking.
+ * The API is Admin-only; SQL text appears only when the collector was configured
+ * to capture it, and is rendered as plain React text (escaped, never executed).
+ */
+function TopSqlDetails({ databaseId, sortBy, label }: { databaseId: string; sortBy: TopSqlSort; label: string }) {
+  const [page, setPage] = useState<{ offset: number; sortToken: string | null }>({ offset: 0, sortToken: null })
+  const snapshot = useQuery({
+    queryKey: ['diagnostics', databaseId, 'top-sql', sortBy, page],
+    queryFn: ({ signal }) => api.getTopSql(databaseId, sortBy, {
+      limit: TOP_SQL_PAGE_SIZE,
+      offset: page.offset,
+      ...(page.sortToken ? { sort_token: page.sortToken } : {}),
+    }, signal),
+    enabled: databaseId.length > 0,
+    staleTime: 10_000,
+    refetchInterval: page.offset === 0 ? 30_000 : false,
+    retry: false,
+  })
+  const rows = snapshot.data?.rows ?? []
+  const captureEnabled = rows.some((row) => row.sql_text !== null)
+  const columns: TableColumn<TopSqlObservation>[] = [
+    { id: 'sqlId', header: 'SQL ID', render: (row) => <code>{row.sql_id}</code>, sortValue: (row) => row.sql_id },
+    { id: 'planHash', header: 'Plan hash', render: (row) => row.plan_hash_value ? <code>{row.plan_hash_value}</code> : 'Unavailable', sortValue: (row) => row.plan_hash_value },
+    { id: 'executions', header: 'Executions', render: (row) => formatSqlInteger(row.executions), sortValue: (row) => row.executions === null ? null : Number(row.executions) },
+    { id: 'elapsed', header: 'Elapsed', render: (row) => formatMicroseconds(row.elapsed_time_us), sortValue: (row) => row.elapsed_time_us === null ? null : Number(row.elapsed_time_us) },
+    { id: 'cpu', header: 'CPU', render: (row) => formatMicroseconds(row.cpu_time_us), sortValue: (row) => row.cpu_time_us === null ? null : Number(row.cpu_time_us) },
+    { id: 'bufferGets', header: 'Buffer gets', render: (row) => formatSqlInteger(row.buffer_gets), sortValue: (row) => row.buffer_gets === null ? null : Number(row.buffer_gets) },
+    ...(captureEnabled ? [{ id: 'sqlText', header: 'SQL text (bounded)', render: (row: TopSqlObservation) => row.sql_text ? <code className="top-sql__text">{row.sql_text}</code> : 'Unavailable', sortValue: (row: TopSqlObservation) => row.sql_text }] : []),
+  ]
+  const total = snapshot.data?.row_count ?? 0
+  const nextOffset = snapshot.data?.next_offset ?? null
+  const issue = snapshot.error ? statusForError(snapshot.error) : null
+  const capability = capabilityNotice(snapshot.data?.capability_status, snapshot.data?.capability_error)
+  return <div className="metric-insight-panel panel top-sql-details" aria-label="Top SQL snapshot details">
+    <div className="panel__heading"><div><p className="eyebrow">CURRENT SHARED-POOL STATISTICS</p><h2>SQL detail · {label.toLowerCase()}</h2><p className="panel__subtitle">Periodically sampled current V$SQLSTATS counters, not AWR history. Rankings and detail rows come from the same bounded capture.</p></div></div>
+    {snapshot.isLoading || snapshot.isPlaceholderData ? <StatusState kind="loading" title="Loading SQL detail">Reading the bounded persisted top-SQL rows.</StatusState>
+      : issue && rows.length === 0 ? <StatusState kind="error" title={issue.title} action={() => void snapshot.refetch()}>{issue.description}</StatusState>
+        : rows.length === 0 ? (capability
+          ? <StatusState kind="error" title={capability.title}>{capability.description}</StatusState>
+          : <StatusState kind="empty" title="No SQL rows in this sample">The latest top-SQL capture contains no eligible statements for this ranking.</StatusState>)
+          : <>
+            {capability && <StatusState kind="stale" title={capability.title}>{capability.description}</StatusState>}
+            {issue && <StatusState kind="stale" title="Refresh failed; showing prior SQL rows">{issue.description}</StatusState>}
+            <SortableTable label={`Top SQL detail by ${label}`} rows={rows} columns={columns} rowKey={(row) => row.sql_id} pagination="none" emptyMessage="No SQL rows were recorded." />
+            <div className="diagnostics-pager">
+              <span>{total === 0 ? 'No rows' : `${page.offset + 1}–${Math.min(page.offset + TOP_SQL_PAGE_SIZE, total)} of ${total} rows`}</span>
+              <div>
+                <button type="button" className="secondary-button secondary-button--small" onClick={() => setPage({ offset: Math.max(0, page.offset - TOP_SQL_PAGE_SIZE), sortToken: null })} disabled={page.offset === 0 || snapshot.isFetching}>Previous</button>
+                <button type="button" className="secondary-button secondary-button--small" onClick={() => setPage({ offset: nextOffset ?? page.offset, sortToken: snapshot.data?.next_sort_token ?? null })} disabled={nextOffset === null || snapshot.isFetching}>Next</button>
+              </div>
+            </div>
+          </>}
+    <p className="metric-insight__note">
+      <ListOrdered size={14} aria-hidden="true" />
+      {snapshot.data?.ranking_note ?? 'Rankings are derived from the persisted capture; the candidate set is bounded.'}
+      {snapshot.isSuccess && !captureEnabled ? ' SQL text and bind values are not captured; enable the collector opt-in and grant the required target privilege to show bounded text.' : ' Bounded SQL text is shown as escaped plain text when the collector captures it; bind values are never collected.'}
+    </p>
+  </div>
 }
 
 export function OperationalInsights({ databaseId, primaryName, from, to, durationMilliseconds, theme }: InsightProps) {
@@ -506,7 +669,7 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
 
     <section className="metric-dashboard__section" aria-labelledby="metric-dashboard-sql-title">
       <header className="metric-dashboard__section-heading">
-        <div><p className="eyebrow">TOP SQL IDS</p><h2 id="metric-dashboard-sql-title">Observed SQL workload</h2><p>SQL IDs only; SQL text and bind values are not collected or returned. Rates require valid counter deltas.</p></div>
+        <div><p className="eyebrow">TOP SQL IDS</p><h2 id="metric-dashboard-sql-title">Observed SQL workload</h2><p>Periodically sampled current shared-pool statistics, not AWR history. Rates require valid counter deltas; SQL text and bind values are excluded unless bounded text capture is explicitly enabled.</p></div>
         <label className="metric-dashboard__workload-select"><span>Rank by rate</span><select aria-label="Top SQL metric" value={selectedSqlKey} onChange={(event) => setSelectedSqlKey(event.target.value as TopSqlSort)}>{TOP_SQL_OPTIONS.map((option) => <option key={option.key} value={option.key}>{option.label} · {option.unit === 'microseconds_per_second' ? 'µs/s' : 'count/s'}</option>)}</select></label>
       </header>
       <RankedMetricChart
@@ -525,8 +688,9 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
         onRetry={retry(sqlResult)}
       />
       <p className="metric-insight__note"><ListOrdered size={14} aria-hidden="true" /> Rates are measured per second from successive cumulative V$SQLSTATS values. Only latest-snapshot SQL IDs are included; baseline/reset/unavailable rates are shown as unavailable. Configured top-SQL collection interval: {sqlSeries[0]?.expected_interval_seconds ?? "unknown"} seconds.</p>
+      {user?.role === 'admin' && <TopSqlDetails key={`${databaseId}:${selectedSqlKey}`} databaseId={databaseId} sortBy={selectedSqlKey} label={selectedSqlOption.label} />}
     </section>
 
-    {user?.role === 'admin' && <SessionDiagnostics databaseId={databaseId} />}
+    {user?.role === 'admin' && <SessionDiagnostics key={databaseId} databaseId={databaseId} />}
   </>
 }

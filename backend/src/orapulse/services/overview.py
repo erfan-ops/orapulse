@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
+from orapulse.core.freshness import stale_after as _stale_after
 from orapulse.core.time import utc_iso, utc_naive
 from orapulse.models.collection import CollectionRun
 from orapulse.oracle.errors import CollectionErrorCategory
@@ -58,12 +58,6 @@ class OverviewResult:
 
     response: OverviewResponse
     statuses: dict[str, OverviewStatus]
-
-
-def _stale_after(interval_seconds: int, jitter_seconds: float) -> timedelta:
-    """Allow two missed cycles plus configured scheduler jitter and a small margin."""
-
-    return timedelta(seconds=2 * interval_seconds + math.ceil(jitter_seconds) + 5)
 
 
 def _is_connectivity_failure(latest_run: CollectionRun | None) -> bool:

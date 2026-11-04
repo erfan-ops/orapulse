@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { OverviewTargetsTable } from '../features/overview/OverviewTargetsTable'
+import { AlertSummaryCard } from '../features/alerts/AlertSummaryCard'
 import { StatusState } from '../components/StatusState'
 import { useApiLiveness, useApiReadiness } from '../features/overview/useHealth'
 import { useFleetOverview } from '../features/overview/useOverview'
@@ -56,6 +57,8 @@ export function OverviewPage({ onRefresh, canManageDatabases = false }: Overview
           <span className="timestamp-value" aria-live="polite">{formatCheckedAt(lastChecked)}</span>
         </div>
       </header>
+
+      <AlertSummaryCard />
 
       {canManageDatabases ? overview.isLoading ? (
         <StatusState kind="loading" title="Loading fleet collection summary">Reading the last persisted observations from the OraPulse central store.</StatusState>

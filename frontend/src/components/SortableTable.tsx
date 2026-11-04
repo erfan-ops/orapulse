@@ -19,6 +19,8 @@ interface SortableTableProps<Row> {
   columns: TableColumn<Row>[]
   rowKey: (row: Row) => string
   pageSize?: number
+  /** 'none' hides the local pager when the caller pages on the server. */
+  pagination?: 'local' | 'none'
   emptyMessage?: string
 }
 
@@ -35,6 +37,7 @@ export function SortableTable<Row>({
   columns,
   rowKey,
   pageSize = 25,
+  pagination = 'local',
   emptyMessage = 'No records available.',
 }: SortableTableProps<Row>) {
   const [sort, setSort] = useState<SortState | null>(null)
@@ -101,13 +104,15 @@ export function SortableTable<Row>({
           </table>
         </div>
       )}
-      <div className="sortable-table__pagination" aria-label={`${label} pagination`}>
-        <span aria-live="polite">{firstRow}–{lastRow} of {sortedRows.length}</span>
-        <div>
-          <button type="button" className="secondary-button secondary-button--small" onClick={() => setPage(Math.max(0, currentPage - 1))} disabled={currentPage === 0} aria-label="Previous page">Previous</button>
-          <button type="button" className="secondary-button secondary-button--small" onClick={() => setPage(Math.min(pageCount - 1, currentPage + 1))} disabled={currentPage >= pageCount - 1} aria-label="Next page">Next</button>
+      {pagination === 'local' && (
+        <div className="sortable-table__pagination" aria-label={`${label} pagination`}>
+          <span aria-live="polite">{firstRow}–{lastRow} of {sortedRows.length}</span>
+          <div>
+            <button type="button" className="secondary-button secondary-button--small" onClick={() => setPage(Math.max(0, currentPage - 1))} disabled={currentPage === 0} aria-label="Previous page">Previous</button>
+            <button type="button" className="secondary-button secondary-button--small" onClick={() => setPage(Math.min(pageCount - 1, currentPage + 1))} disabled={currentPage >= pageCount - 1} aria-label="Next page">Next</button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

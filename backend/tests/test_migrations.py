@@ -50,6 +50,9 @@ def test_offline_migration_uses_oracle_19c_compatible_types() -> None:
     )
     for table in collection_tables:
         assert f"CREATE TABLE {table}" in sql
+    alert_tables = ("op_target_alert_rules", "op_alerts", "op_alert_events")
+    for table in alert_tables:
+        assert f"CREATE TABLE {table}" in sql
     assert "active INTEGER NOT NULL" in sql
     assert "enabled INTEGER NOT NULL" in sql
     assert "BOOLEAN" not in sql
@@ -71,4 +74,10 @@ def test_offline_migration_uses_oracle_19c_compatible_types() -> None:
     assert "CREATE INDEX ix_op_collection_runs_finished_at" in sql
     assert "UPDATE op_alembic_version SET version_num='0002_metric_collection'" in sql
     assert "UPDATE op_alembic_version SET version_num='0003_history_retention'" in sql
+    assert "UPDATE op_alembic_version SET version_num='0004_alerts'" in sql
+    assert "UPDATE op_alembic_version SET version_num='0005_top_sql_details'" in sql
+    assert "ALTER TABLE op_top_sql_samples ADD plan_hash_value NUMERIC(38, 0)" in sql
+    assert "ALTER TABLE op_top_sql_samples ADD sql_text VARCHAR2(1000 CHAR)" in sql
+    assert "CREATE INDEX ix_op_alerts_target_status_time" in sql
+    assert "CREATE INDEX ix_op_alert_events_occurred_at" in sql
     assert "op_alembic_version (version_num)" in sql

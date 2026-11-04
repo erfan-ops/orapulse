@@ -150,8 +150,9 @@ class _FakeAdapter:
         group: MetricGroup,
         target_id: str,
         now: datetime,
+        include_sql_text: bool = False,
     ) -> TargetCollection:
-        del collector, row_limit, sql_row_limit, now
+        del collector, row_limit, sql_row_limit, now, include_sql_text
         assert target_id == target.target_id
         response = self._responses[(target.target_id, group)].pop(0)
         if isinstance(response, Exception):
@@ -503,6 +504,8 @@ def test_diagnostic_rows_persist_in_bounded_sql_text_free_tables(
     top_sql_rows = (
         {
             "sql_id": "a1b2c3",
+            "plan_hash_value": Decimal(123456789),
+            "sql_text": "select *\nfrom dual where id = 1",
             "elapsed_time": Decimal(1000),
             "cpu_time": Decimal(500),
             "buffer_gets": Decimal(10),
@@ -564,8 +567,10 @@ def test_diagnostic_rows_persist_in_bounded_sql_text_free_tables(
         assert tablespace.temp_used_bytes == Decimal(25)
         assert top_sql is not None
         assert top_sql.sql_id == "a1b2c3"
+        assert top_sql.plan_hash_value == Decimal(123456789)
+        # SQL text is stored only when the operator enables bounded text capture.
+        assert top_sql.sql_text is None
         assert top_sql.elapsed_time_us == Decimal(1000)
-        assert not hasattr(top_sql, "sql_text")
 
 
 def test_scheduler_dispatch_is_globally_bounded_and_limits_each_target_to_one_group(

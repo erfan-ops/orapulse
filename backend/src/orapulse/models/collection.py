@@ -202,6 +202,9 @@ class TopSqlSample(Base):
         String(32), ForeignKey("op_collection_runs.id", ondelete="CASCADE"), nullable=False
     )
     sql_id: Mapped[str] = mapped_column(String(13), nullable=False)
+    plan_hash_value: Mapped[Decimal | None] = mapped_column(Numeric(38, 0), nullable=True)
+    # Optional bounded SQL text, stored only when ORAPULSE_COLLECTOR_SQL_TEXT_ENABLED is true.
+    sql_text: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     elapsed_time_us: Mapped[Decimal | None] = mapped_column(Numeric(38, 0), nullable=True)
     cpu_time_us: Mapped[Decimal | None] = mapped_column(Numeric(38, 0), nullable=True)
     buffer_gets: Mapped[Decimal | None] = mapped_column(Numeric(38, 0), nullable=True)

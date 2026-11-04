@@ -98,7 +98,7 @@ def test_all_collector_sql_is_fixed_read_only_and_excludes_history_pack_views() 
     assert all(
         forbidden not in statement.upper()
         for statement in statements
-        for forbidden in ("DBA_HIST_", "V$ACTIVE_SESSION_HISTORY", "V$ASH", "AWR", "ASH")
+        for forbidden in ("DBA_HIST_", "V$ACTIVE_SESSION_HISTORY", "V$ASH", "AWR")
     )
     assert all(
         "SQL_TEXT" not in statement.upper() and "SQL_FULLTEXT" not in statement.upper()
@@ -237,6 +237,7 @@ def test_session_query_overflow_is_discarded_and_reported() -> None:
             [_identity_row()],
             [{"state": "active", "value": 3}],
             session_rows,
+            [],
         ]
     )
 
@@ -255,8 +256,10 @@ def test_session_query_overflow_is_discarded_and_reported() -> None:
     assert diagnostics.capability.status is CapabilityStatus.UNAVAILABLE
     assert diagnostics.capability.error_category == "invalid_result"
     assert diagnostics.rows == ()
-    assert connection.calls[-1][1] == {"row_limit": 2}
-    assert connection.fetch_sizes == [3, 3]
+    session_call = next(call for call in connection.calls if "FETCH FIRST" in call[0].text)
+    assert session_call[1] == {"row_limit": 2}
+    assert connection.calls[-1][1] == {}
+    assert connection.fetch_sizes == [3, 3, 3]
 
 
 def test_top_sql_uses_its_separate_tighter_row_limit() -> None:
@@ -277,6 +280,37 @@ def test_top_sql_uses_its_separate_tighter_row_limit() -> None:
     assert connection.fetch_sizes == [2]
     assert part.capability.status is CapabilityStatus.UNAVAILABLE
     assert part.rows == ()
+
+
+def test_top_sql_text_variant_is_opt_in_and_bounded() -> None:
+    rows = [
+        {
+            "sql_id": "abc123",
+            "plan_hash_value": 42,
+            "elapsed_time": 10,
+            "cpu_time": 5,
+            "buffer_gets": 2,
+            "executions": 1,
+            "sql_text": "select 1 from dual",
+        }
+    ]
+    connection = _FakeConnection([[_identity_row()], rows])
+
+    result = OracleMetricCollector().collect(
+        connection,
+        MetricGroup.TOP_SQL,
+        target_id="target-1",
+        row_limit=10,
+        sql_row_limit=5,
+        include_sql_text=True,
+        now=_NOW,
+    )
+
+    statement = connection.calls[-1][0].text
+    assert "plan_hash_value" in statement
+    assert "SUBSTR(sql_text, 1, 1000) AS sql_text" in statement
+    part = next(part for part in result.parts if part.capability.key == "top_sql.top_sql")
+    assert part.rows[0]["sql_text"] == "select 1 from dual"
 
 
 def test_collector_rejects_out_of_bounds_row_limits_before_execution() -> None:

@@ -4,7 +4,7 @@
 
 OraPulse uses two intentionally separate Oracle roles:
 
-- **Central application schema:** `ORAPULSE_DATABASE_URL` connects as a dedicated `orapulse` application-schema identity. It owns OraPulse users, revocable sessions, encrypted target definitions, collection runs/schedules, sampled metrics, and capability/identity state. The API readiness check executes a read-only `SELECT 1 FROM dual`. Alembic uses this identity only; migrations must never run as SYS.
+- **Central application schema:** `ORAPULSE_DATABASE_URL` connects as a dedicated `orapulse` application-schema identity. It owns OraPulse users, revocable sessions, encrypted target definitions, collection runs/schedules, sampled metrics, alert state and rule overrides, and capability/identity state. The API readiness check executes a read-only `SELECT 1 FROM dual`. Alembic uses this identity only; migrations must never run as SYS.
 - **Monitored target:** per-target endpoints and authentication mode are stored in the central schema. Target passwords are encrypted with `ORAPULSE_TARGET_ENCRYPTION_KEY`; API responses return only safe connection metadata and `has_credentials`. Target access is bounded, timed, and opens transactions in Oracle read-only mode. There is no arbitrary SQL or target DDL/DML route.
 
 The central service and a DWH monitoring target may share a host/service but must use separate connection records, users, passwords, and privileges.
@@ -65,15 +65,18 @@ For production, create a dedicated least-privilege monitoring user and grant onl
 |---|---|---|
 | Identity | `V$DATABASE`, `V$INSTANCE`, `V$VERSION` | Readable identity is used for fingerprinting and rate-baseline validity. |
 | Session summary/diagnostics | `V$SESSION` | Aggregate counts and a row-limited list of active or blocked user sessions; no SQL text/binds. |
+| Session/process limits | `V$RESOURCE_LIMIT` | Two fixed resource rows used by the session-utilization alert rule; `UNLIMITED` limits are skipped. |
 | Workload counters | `V$SYSSTAT` | Explicit allowlist of five system-stat counters. |
 | Host CPU | `V$OSSTAT` | Reads `BUSY_TIME` and `IDLE_TIME`; CPU percent is derived only from two valid counter rates. |
 | Wait counters | `V$SYSTEM_WAIT_CLASS` | Non-idle wait classes; no AWR/ASH history. |
 | Memory | `V$SGA`, `V$PGASTAT` | Selected SGA/PGA byte observations. |
 | Tablespace usage | `DBA_TABLESPACE_USAGE_METRICS`, `DBA_TABLESPACES` | This data-dictionary capability may require additional explicit review/grants; do not broaden privileges automatically. |
 | Temporary usage | `V$TEMP_SPACE_HEADER` | Collected independently; can degrade if view/columns are unavailable. |
-| Top SQL counters | `V$SQLSTATS` | Row-limited shared-pool SQL ID/counters only; SQL text and binds are excluded. |
+| Top SQL counters | `V$SQLSTATS` | Row-limited shared-pool SQL ID, plan hash, and counters. SQL text is excluded by default; enabling `ORAPULSE_COLLECTOR_SQL_TEXT_ENABLED` selects a bounded `SUBSTR(sql_text, 1, 1000)` and may require the same view/column grants. Bind values are never collected. |
 
 The exact statements, grouped by collection group with their binds and row limits, are listed in [`target-collection-queries.sql`](target-collection-queries.sql) together with read-only grant checks the target administrator can run.
+
+Alert evaluation does not require additional target privileges: the collector evaluates fixed rules against its own persisted central-store samples and never connects to a target for alerting. If the collector is stopped, evaluation stops; the API does not compensate.
 
 The collector runs fixed `SELECT` statements over manager-controlled read-only transactions. Each query is isolated: a missing grant or unsupported view is recorded as a capability state without discarding successful sibling data. Review [Metrics and Collection](metrics.md) for interval defaults, units, derivations, bounds, and limitations. Do not run migrations as SYS; do not switch to SYS or grant privileges as a fallback when a monitored view is unavailable.
 
@@ -87,7 +90,7 @@ uv run alembic upgrade head --sql
 uv run alembic upgrade head
 ```
 
-The first command compiles SQL only; it does not connect. The second applies pending migrations to the central `ORAPULSE_DATABASE_URL` only. The operator previously reported reviewing and applying the Phase 2 security/registry migration (`0001_security_registry`). This environment did not apply `0002_metric_collection` or `0003_history_retention`. On 2026-11-03 an operator-authorized local run connected to the central schema (readiness reported `central_database: ok`) and the read-only collector persisted runs and samples there; that shows the schema accepts the expected writes but does not prove the current Alembic revision, schema contents, or every privilege. Do not rerun migrations merely for verification, switch identities, or grant privileges if deployment checks fail. The migrations target Oracle 19c: boolean application values use `INTEGER` columns constrained to `0` or `1`, UUIDs use 32-character hexadecimal strings, and persisted timestamps use plain Oracle `TIMESTAMP` without time zone. The collection revision adds central lease, run, schedule, metric sample, bounded session/tablespace/top-SQL sample, capability, and latest identity tables. The history/retention revision adds target/metric/time, sample/run and retention-time indexes; it does not add application tables. If downsampling is requested but the matching history exceeds one page, the API rejects the request rather than returning misleading page-local extrema. Offline SQL is generated and tested by the repository; that is not proof of live schema state. Subsequent migration work should remain reviewable and reversible where data semantics allow.
+The first command compiles SQL only; it does not connect. The second applies pending migrations to the central `ORAPULSE_DATABASE_URL` only. The operator previously reported reviewing and applying the Phase 2 security/registry migration (`0001_security_registry`). This environment did not apply `0002_metric_collection`, `0003_history_retention`, `0004_alerts`, or `0005_top_sql_details`. On 2026-11-03 an operator-authorized local run connected to the central schema (readiness reported `central_database: ok`) and the read-only collector persisted runs and samples there; that shows the schema accepts the expected writes but does not prove the current Alembic revision, schema contents, or every privilege. Do not rerun migrations merely for verification, switch identities, or grant privileges if deployment checks fail. The migrations target Oracle 19c: boolean application values use `INTEGER` columns constrained to `0` or `1`, UUIDs use 32-character hexadecimal strings, and persisted timestamps use plain Oracle `TIMESTAMP` without time zone. The collection revision adds central lease, run, schedule, metric sample, bounded session/tablespace/top-SQL sample, capability, and latest identity tables. The history/retention revision adds target/metric/time, sample/run and retention-time indexes; it does not add application tables. If downsampling is requested but the matching history exceeds one page, the API rejects the request rather than returning misleading page-local extrema. Offline SQL is generated and tested by the repository; that is not proof of live schema state. Subsequent migration work should remain reviewable and reversible where data semantics allow.
 
 ## Encryption backup and rotation
 

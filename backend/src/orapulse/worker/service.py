@@ -57,6 +57,7 @@ class TargetAdapter(Protocol):
         group: MetricGroup,
         target_id: str,
         now: datetime,
+        include_sql_text: bool = False,
     ) -> TargetCollection: ...
 
 
@@ -203,6 +204,9 @@ def _persist_top_sql_rows(
     run_id: str,
     rows: tuple[Mapping[str, object], ...],
     sampled_at: datetime,
+    *,
+    capture_sql_text: bool,
+    sql_text_max_chars: int,
 ) -> int:
     inserted = 0
     for row in rows[:100]:
@@ -224,6 +228,10 @@ def _persist_top_sql_rows(
                 target_id=target_id,
                 run_id=run_id,
                 sql_id=sql_id,
+                plan_hash_value=_optional_integer(row.get("plan_hash_value")),
+                sql_text=(
+                    safe_text(row.get("sql_text"), sql_text_max_chars) if capture_sql_text else None
+                ),
                 elapsed_time_us=elapsed,
                 cpu_time_us=cpu,
                 buffer_gets=gets,
@@ -321,6 +329,7 @@ def collect_target_group(
             group=group,
             target_id=target.id,
             now=start.replace(tzinfo=UTC),
+            include_sql_text=settings.collector_sql_text_enabled,
         )
         if not isinstance(raw_result, TargetCollection):
             raise TypeError("Collector adapter returned an invalid result")
@@ -429,7 +438,13 @@ def collect_target_group(
                 (),
             )
             run.metrics_count += _persist_top_sql_rows(
-                session, target.id, run.id, sql_rows, sampled_at
+                session,
+                target.id,
+                run.id,
+                sql_rows,
+                sampled_at,
+                capture_sql_text=settings.collector_sql_text_enabled,
+                sql_text_max_chars=settings.collector_sql_text_max_chars,
             )
         session.commit()
         return run

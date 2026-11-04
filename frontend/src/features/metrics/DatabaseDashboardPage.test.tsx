@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../api/client'
-import type { MetricHistoryQuery, MetricHistoryResponse, Target } from '../../api/client'
+import type { MetricHistoryQuery, MetricHistoryResponse, SessionBlockingPair, SessionDiagnostic, Target, TopSqlObservation } from '../../api/client'
 import { AuthContext } from '../auth/auth-context'
 import { ThemeProvider } from '../theme/ThemeProvider'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -49,6 +49,11 @@ function renderDashboard({
   preloadedTargets,
   onDatabaseSelect = () => undefined,
   databaseId = 'db-a',
+  topSqlRows = [],
+  sessionRows = [],
+  blockingPairs = [],
+  capabilityStatus = 'available',
+  capabilityError = null,
 }: {
   role?: 'viewer' | 'admin'
   comparisonIds?: readonly string[]
@@ -57,6 +62,11 @@ function renderDashboard({
   preloadedTargets?: Target[]
   onDatabaseSelect?: (databaseId: string) => void
   databaseId?: string
+  topSqlRows?: TopSqlObservation[]
+  sessionRows?: SessionDiagnostic[]
+  blockingPairs?: SessionBlockingPair[]
+  capabilityStatus?: string
+  capabilityError?: string | null
 } = {}) {
   vi.spyOn(api, 'getMetricHistory').mockImplementation(async (id, query) => responseFor(id, query))
   vi.spyOn(api, 'getSessions').mockImplementation(async (id) => ({
@@ -65,13 +75,32 @@ function renderDashboard({
     run_id: null,
     snapshot_count: null,
     expected_interval_seconds: 15,
-    rows: [],
+    rows: sessionRows,
+    blocking_pairs: blockingPairs,
+    capability_status: capabilityStatus,
+    capability_error: capabilityError,
     offset: 0,
     next_offset: null,
     has_more: false,
-    row_count: 0,
+    row_count: sessionRows.length,
   }))
   vi.spyOn(api, 'listTargets').mockResolvedValue(targets)
+  vi.spyOn(api, 'getTopSql').mockImplementation(async (id, sortBy) => ({
+    database_id: id,
+    sampled_at: null,
+    run_id: null,
+    snapshot_count: null,
+    sort_by: sortBy,
+    ranking_note: 'Bounded test ranking.',
+    capability_status: capabilityStatus,
+    capability_error: capabilityError,
+    rows: topSqlRows,
+    offset: 0,
+    next_offset: null,
+    next_sort_token: null,
+    has_more: false,
+    row_count: 0,
+  }))
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (preloadedTargets) queryClient.setQueryData(['targets'], preloadedTargets)
   const user = role === 'admin' ? admin : viewer
@@ -190,7 +219,7 @@ describe('database metric dashboard', () => {
     } })
     const alerts = await screen.findAllByRole('alert')
     expect(alerts.length).toBeGreaterThan(0)
-    expect(alerts.some((element) => element.textContent?.includes('Metric history is unavailable'))).toBe(true)
+    expect((await screen.findAllByText('Metric history is unavailable')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('img', { name: /CPU utilization/ })).not.toBeInTheDocument()
     const summary = screen.getByRole('region', { name: 'Latest persisted observations' })
     expect(within(summary).getByLabelText('Host CPU')).toHaveTextContent('—')
@@ -316,5 +345,56 @@ describe('database metric dashboard', () => {
     renderDashboard({ onDatabaseSelect })
     await screen.findByRole('img', { name: /CPU utilization/ })
     expect(onDatabaseSelect).toHaveBeenCalledWith('db-a')
+  })
+
+  it('renders bounded SQL text as escaped plain text and shows blocker relationships', async () => {
+    const unsafeText = '<img src=x onerror="window.__orapulseXss=1"> SELECT 1 FROM dual'
+    const session: SessionDiagnostic = {
+      sid: 21, username: 'APP', status: 'ACTIVE', program: 'app.exe', machine: 'app-host', sql_id: 'abc123',
+      event: 'enq: TX - row lock contention', wait_class: 'Application', blocking_session: 10, seconds_in_wait: 42,
+      sampled_at: '2026-10-30T11:59:00Z',
+    }
+    const blocker: SessionDiagnostic = {
+      sid: 10, username: 'BATCH', status: 'INACTIVE', program: 'batch.exe', machine: 'batch-host', sql_id: null,
+      event: 'SQL*Net message from client', wait_class: 'Idle', blocking_session: null, seconds_in_wait: 0,
+      sampled_at: '2026-10-30T11:59:00Z',
+    }
+    const pair: SessionBlockingPair = {
+      waiter_sid: 21, waiter_username: 'APP', waiter_sql_id: 'abc123', waiter_seconds_in_wait: 42,
+      blocker_sid: 10, blocker_username: 'BATCH', blocker_status: 'INACTIVE', blocker_program: 'batch.exe',
+      blocker_in_sample: true, root_blocker_sid: 10,
+    }
+    const row: TopSqlObservation = {
+      sql_id: 'abc123', plan_hash_value: '987654321', elapsed_time_us: '1200000', cpu_time_us: '800000',
+      buffer_gets: '1500', executions: '12', sql_text: unsafeText, sampled_at: '2026-10-30T11:59:00Z',
+    }
+    const { container } = renderDashboard({
+      role: 'admin',
+      topSqlRows: [row],
+      sessionRows: [session, blocker],
+      blockingPairs: [pair],
+    })
+    await screen.findByRole('img', { name: /CPU utilization/ })
+    expect(await screen.findByText('SQL text (bounded)')).toBeInTheDocument()
+    expect(screen.getByText(unsafeText)).toBeInTheDocument()
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByText('987654321')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Blockers and waiters in this snapshot' })).toBeInTheDocument()
+    const blockingTable = screen.getByRole('table', { name: 'Blocker to waiter relationships' })
+    expect(within(blockingTable).getByText('42')).toBeInTheDocument()
+    expect(within(blockingTable).getAllByText('10').length).toBeGreaterThan(0)
+  })
+
+  it('reports the collector capability status when a diagnostic source is unavailable', async () => {
+    renderDashboard({
+      role: 'admin',
+      capabilityStatus: 'insufficient_privileges',
+      capabilityError: 'insufficient_privileges',
+    })
+    await screen.findByRole('img', { name: /CPU utilization/ })
+    const notices = await screen.findAllByText('Collector capability: insufficient privileges')
+    expect(notices.length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/was denied a privilege required by this fixed source/).length).toBeGreaterThan(0)
+    expect(screen.queryByText('No sampled active or blocked sessions')).toBeNull()
   })
 })

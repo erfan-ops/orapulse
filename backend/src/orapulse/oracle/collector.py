@@ -16,10 +16,12 @@ from orapulse.oracle.errors import CapabilityStatus, classify_oracle_error
 from orapulse.oracle.metrics import (
     DEFINITIONS_BY_GROUP,
     GROUP_QUERY_PARTS,
+    TOP_SQL_TEXT_QUERY,
     IdentitySnapshot,
     MetricGroup,
     MetricValue,
     identity_from_row,
+    normalize_resource_limits,
     normalize_rows,
 )
 
@@ -73,6 +75,7 @@ class OracleMetricCollector:
         target_id: str = "",
         row_limit: int,
         sql_row_limit: int,
+        include_sql_text: bool = False,
         now: datetime | None = None,
     ) -> TargetCollection:
         if not 1 <= row_limit <= 200 or not 1 <= sql_row_limit <= 100:
@@ -82,6 +85,8 @@ class OracleMetricCollector:
             started_at = started_at.replace(tzinfo=UTC)
         started_at = started_at.astimezone(UTC)
         group_queries = GROUP_QUERY_PARTS[group]
+        if include_sql_text and group is MetricGroup.TOP_SQL:
+            group_queries = (TOP_SQL_TEXT_QUERY,)
         identity_query = GROUP_QUERY_PARTS[MetricGroup.IDENTITY][0]
         identity: IdentitySnapshot | None = None
         identity_started = monotonic()
@@ -153,6 +158,8 @@ class OracleMetricCollector:
                                     tablespace,
                                 )
                             )
+                elif query.part == "resource_limits":
+                    normalized = normalize_resource_limits(rows, max_rows=row_limit)
                 else:
                     normalized = normalize_rows(group, rows, max_rows=row_limit)
                 status = CapabilityStatus.AVAILABLE

@@ -116,6 +116,19 @@ export interface SessionDiagnostic {
   sampled_at: string
 }
 
+export interface SessionBlockingPair {
+  waiter_sid: number
+  waiter_username: string | null
+  waiter_sql_id: string | null
+  waiter_seconds_in_wait: number | null
+  blocker_sid: number
+  blocker_username: string | null
+  blocker_status: string | null
+  blocker_program: string | null
+  blocker_in_sample: boolean
+  root_blocker_sid: number
+}
+
 export interface SessionSnapshotResponse {
   database_id: string
   sampled_at: string | null
@@ -123,6 +136,9 @@ export interface SessionSnapshotResponse {
   snapshot_count: number | null
   expected_interval_seconds: number
   rows: SessionDiagnostic[]
+  blocking_pairs: SessionBlockingPair[]
+  capability_status: string | null
+  capability_error: string | null
   offset: number
   next_offset: number | null
   has_more: boolean
@@ -152,10 +168,12 @@ export interface TablespaceSnapshotResponse {
 
 export interface TopSqlObservation {
   sql_id: string
+  plan_hash_value: string | null
   elapsed_time_us: string | null
   cpu_time_us: string | null
   buffer_gets: string | null
   executions: string | null
+  sql_text: string | null
   sampled_at: string
 }
 
@@ -166,12 +184,129 @@ export interface TopSqlSnapshotResponse {
   snapshot_count: number | null
   sort_by: TopSqlSort
   ranking_note: string
+  capability_status: string | null
+  capability_error: string | null
   rows: TopSqlObservation[]
   offset: number
   next_offset: number | null
   next_sort_token: string | null
   has_more: boolean
   row_count: number
+}
+
+export type AlertSeverity = 'warning' | 'critical'
+export type AlertStatus = 'active' | 'resolved'
+export type AlertEventType = 'opened' | 'escalated' | 'resolved' | 'reopened' | 'acknowledged'
+
+export interface AlertView {
+  id: string
+  target_id: string
+  target_name: string
+  rule_key: string
+  rule_title: string
+  dimension: string | null
+  severity: AlertSeverity
+  status: AlertStatus
+  observed_value: string | null
+  threshold_value: string | null
+  threshold_label: string | null
+  detail_code: string | null
+  first_occurred_at: string
+  last_occurred_at: string
+  resolved_at: string | null
+  acknowledged_at: string | null
+  acknowledged_by: string | null
+}
+
+export interface AlertEventView {
+  id: string
+  event_type: AlertEventType
+  severity: AlertSeverity
+  occurred_at: string
+  actor: string | null
+  observed_value: string | null
+  threshold_value: string | null
+  detail_code: string | null
+}
+
+export interface AlertListResponse {
+  items: AlertView[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface AlertDetailResponse {
+  alert: AlertView
+  events: AlertEventView[]
+}
+
+export interface AlertTargetSummary {
+  target_id: string
+  display_name: string
+  active_warning: number
+  active_critical: number
+}
+
+export interface AlertSummaryResponse {
+  active_critical: number
+  active_warning: number
+  active_total: number
+  resolved_total: number
+  active_by_rule: Record<string, number>
+  targets: AlertTargetSummary[]
+}
+
+export interface AlertRuleCatalogItem {
+  key: string
+  title: string
+  description: string
+  unit: string | null
+  supports_thresholds: boolean
+  supports_severity: boolean
+}
+
+export interface AlertRuleCatalogResponse {
+  rules: AlertRuleCatalogItem[]
+}
+
+export interface AlertRuleView {
+  key: string
+  title: string
+  description: string
+  unit: string | null
+  supports_thresholds: boolean
+  supports_severity: boolean
+  enabled: boolean
+  overridden: boolean
+  warning_threshold: string | null
+  critical_threshold: string | null
+  default_warning_threshold: string | null
+  default_critical_threshold: string | null
+}
+
+export interface TargetAlertRulesResponse {
+  target_id: string
+  rules: AlertRuleView[]
+}
+
+export interface AlertRuleUpdateInput {
+  enabled?: boolean
+  warning_threshold?: string | null
+  critical_threshold?: string | null
+}
+
+export interface AlertQuery {
+  status?: AlertStatus
+  severity?: AlertSeverity
+  target_id?: string
+  rule_key?: string
+  limit?: number
+  offset?: number
+}
+
+export interface AlertRuleUpdateResponse {
+  rule: AlertRuleView
 }
 
 import { ApiError } from './errors'
@@ -460,5 +595,42 @@ export const api = {
   testTarget: (id: string, csrfToken: string): Promise<TargetConnectionTest> =>
     request(`/api/v1/databases/${encodeURIComponent(id)}/test`, {
       method: 'POST',
+    }, csrfToken),
+  listAlerts: (query: AlertQuery = {}, signal?: AbortSignal): Promise<AlertListResponse> => {
+    const params = new URLSearchParams()
+    if (query.status !== undefined) params.set('status', query.status)
+    if (query.severity !== undefined) params.set('severity', query.severity)
+    if (query.target_id !== undefined) params.set('target_id', query.target_id)
+    if (query.rule_key !== undefined) params.set('rule_key', query.rule_key)
+    if (query.limit !== undefined) params.set('limit', String(query.limit))
+    if (query.offset !== undefined) params.set('offset', String(query.offset))
+    return request(`/api/v1/alerts?${params.toString()}`, signal ? { signal } : {})
+  },
+  getAlertSummary: (signal?: AbortSignal): Promise<AlertSummaryResponse> =>
+    request('/api/v1/alerts/summary', signal ? { signal } : {}),
+  getAlert: (alertId: string, signal?: AbortSignal): Promise<AlertDetailResponse> =>
+    request(`/api/v1/alerts/${encodeURIComponent(alertId)}`, signal ? { signal } : {}),
+  acknowledgeAlert: (alertId: string, csrfToken: string): Promise<AlertDetailResponse> =>
+    request(`/api/v1/alerts/${encodeURIComponent(alertId)}/acknowledge`, { method: 'POST' }, csrfToken),
+  getAlertRuleCatalog: (): Promise<AlertRuleCatalogResponse> => request('/api/v1/alert-rules'),
+  getTargetAlertRules: (targetId: string, signal?: AbortSignal): Promise<TargetAlertRulesResponse> =>
+    request(`/api/v1/databases/${encodeURIComponent(targetId)}/alert-rules`, signal ? { signal } : {}),
+  updateTargetAlertRule: (
+    targetId: string,
+    ruleKey: string,
+    input: AlertRuleUpdateInput,
+    csrfToken: string,
+  ): Promise<AlertRuleUpdateResponse> =>
+    request(`/api/v1/databases/${encodeURIComponent(targetId)}/alert-rules/${encodeURIComponent(ruleKey)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }, csrfToken),
+  resetTargetAlertRule: (
+    targetId: string,
+    ruleKey: string,
+    csrfToken: string,
+  ): Promise<AlertRuleUpdateResponse> =>
+    request(`/api/v1/databases/${encodeURIComponent(targetId)}/alert-rules/${encodeURIComponent(ruleKey)}`, {
+      method: 'DELETE',
     }, csrfToken),
 }

@@ -38,6 +38,7 @@ class OracleCollector(Protocol):
         target_id: str,
         row_limit: int,
         sql_row_limit: int,
+        include_sql_text: bool = False,
         now: datetime | None = None,
     ) -> TargetCollection: ...
 
@@ -307,6 +308,7 @@ class TargetConnectionManager:
         now: datetime | None = None,
         row_limit: int = 50,
         sql_row_limit: int = 20,
+        include_sql_text: bool = False,
     ) -> TargetCollection:
         """Run one typed metric group under manager-enforced read-only and capacity bounds."""
 
@@ -332,6 +334,7 @@ class TargetConnectionManager:
                     target_id=target.target_id,
                     row_limit=row_limit,
                     sql_row_limit=sql_row_limit,
+                    include_sql_text=include_sql_text,
                     now=now,
                 )
         finally:

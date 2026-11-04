@@ -18,6 +18,7 @@ from orapulse.models.collection import (
     CollectionRun,
     SessionSample,
     TablespaceSample,
+    TargetCapability,
     TopSqlSample,
 )
 from orapulse.repositories.diagnostics import (
@@ -466,6 +467,8 @@ def test_snapshot_services_preserve_decimal_and_omit_sql_text_fields(
         )
         encoded = snapshot.model_dump_json()
         assert snapshot.expected_interval_seconds == 15
+        assert snapshot.capability_status is None
+        assert snapshot.capability_error is None
         assert "sql_text" not in encoded
         assert "bind_values" not in encoded
         assert "abc123" in encoded  # SQL ID is a bounded operational identifier.
@@ -477,8 +480,113 @@ def test_snapshot_services_preserve_decimal_and_omit_sql_text_fields(
         )
         assert top_sql.rows[0].elapsed_time_us == "9000000000000000"
         assert top_sql.rows[0].cpu_time_us == "1234567890123456"
+        assert top_sql.rows[0].plan_hash_value is None
+        assert top_sql.rows[0].sql_text is None
         assert "not a global ranking" in top_sql.ranking_note
-        assert "sql_text" not in top_sql.model_dump_json()
+        assert top_sql.capability_status is None
+        assert top_sql.capability_error is None
+        assert '"sql_text":"' not in top_sql.model_dump_json()
+
+
+def test_snapshot_services_report_persisted_capability_state(
+    api_test_db: tuple[Any, Any],
+) -> None:
+    _, sessions = api_test_db
+    with sessions() as session:
+        session.add(_target("diagnostics-capability"))
+        session.commit()
+        session.add_all(
+            [
+                TargetCapability(
+                    target_id="diagnostics-capability",
+                    capability_key="sessions.diagnostics",
+                    status="insufficient_privileges",
+                    error_category="insufficient_privileges",
+                    checked_at=utc_naive(BASE),
+                ),
+                TargetCapability(
+                    target_id="diagnostics-capability",
+                    capability_key="top_sql.top_sql",
+                    status="view_unavailable",
+                    error_category="view_unavailable",
+                    checked_at=utc_naive(BASE),
+                ),
+            ]
+        )
+        session.commit()
+    with sessions() as session:
+        session_snapshot = read_session_snapshot(
+            session, "diagnostics-capability", expected_interval_seconds=15, limit=10
+        )
+        assert session_snapshot.capability_status == "insufficient_privileges"
+        assert session_snapshot.capability_error == "insufficient_privileges"
+        top_sql = read_top_sql_snapshot(
+            session, "diagnostics-capability", sort_by="elapsed_time_us", limit=10
+        )
+        assert top_sql.capability_status == "view_unavailable"
+        assert top_sql.capability_error == "view_unavailable"
+
+
+def test_session_snapshot_reports_blocker_relationships_and_chain_root(
+    api_test_db: tuple[Any, Any],
+) -> None:
+    _, sessions = api_test_db
+    with sessions() as session:
+        session.add(_target("diagnostics-blockers"))
+        session.commit()
+    run_id = _add_run(sessions, "diagnostics-blockers", finished_at=BASE, group="sessions")
+    with sessions() as session:
+        session.add_all(
+            [
+                SessionSample(
+                    target_id="diagnostics-blockers",
+                    run_id=run_id,
+                    sid=10,
+                    username="WAITER",
+                    status="ACTIVE",
+                    sql_id="wait1",
+                    blocking_session=21,
+                    seconds_in_wait=30,
+                    sampled_at=utc_naive(BASE),
+                ),
+                SessionSample(
+                    target_id="diagnostics-blockers",
+                    run_id=run_id,
+                    sid=21,
+                    username="MIDDLE",
+                    status="ACTIVE",
+                    blocking_session=30,
+                    seconds_in_wait=15,
+                    sampled_at=utc_naive(BASE),
+                ),
+                SessionSample(
+                    target_id="diagnostics-blockers",
+                    run_id=run_id,
+                    sid=30,
+                    username="ROOT",
+                    status="INACTIVE",
+                    program="sqlplus",
+                    sampled_at=utc_naive(BASE),
+                ),
+            ]
+        )
+        session.commit()
+
+    with sessions() as session:
+        snapshot = read_session_snapshot(
+            session, "diagnostics-blockers", expected_interval_seconds=15, limit=2
+        )
+
+    pairs = {pair.waiter_sid: pair for pair in snapshot.blocking_pairs}
+    assert set(pairs) == {10, 21}
+    assert pairs[10].blocker_sid == 21
+    assert pairs[10].blocker_username == "MIDDLE"
+    assert pairs[10].blocker_in_sample is True
+    assert pairs[10].root_blocker_sid == 30
+    assert pairs[21].blocker_username == "ROOT"
+    assert pairs[21].root_blocker_sid == 30
+    # The blocker map covers the whole bounded snapshot, not just the returned page.
+    assert [row.sid for row in snapshot.rows] == [10, 21]
 
 
 def test_tablespace_history_keyset_paging_handles_tied_timestamps(
@@ -569,7 +677,12 @@ def test_diagnostics_api_auth_roles_bounds_and_no_sensitive_columns(
         assert viewer.get(f"/api/v1/databases/diagnostics-api/{endpoint}").status_code == 403
         response = harness.client.get(f"/api/v1/databases/diagnostics-api/{endpoint}")
         assert response.status_code == 200
-        assert "sql_text" not in response.text
+        api_payload = response.json()
+        if endpoint == "top-sql":
+            # Text is opt-in; the default response carries only a null placeholder.
+            assert all(row["sql_text"] is None for row in api_payload["rows"])
+        else:
+            assert "sql_text" not in response.text
         assert "bind_values" not in response.text
         assert "test-only-ciphertext" not in response.text
 

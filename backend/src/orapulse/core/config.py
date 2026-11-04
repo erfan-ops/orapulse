@@ -74,8 +74,21 @@ class Settings(BaseSettings):
     collector_poll_interval_seconds: int = Field(default=1, ge=1, le=30)
     collector_max_rows: int = Field(default=50, ge=1, le=200)
     collector_sql_max_rows: int = Field(default=20, ge=1, le=100)
+    collector_sql_text_enabled: bool = False
+    collector_sql_text_max_chars: int = Field(default=200, ge=50, le=1000)
     metrics_retention_days: int = Field(default=90, ge=7, le=3650)
     metrics_retention_batch_size: int = Field(default=1000, ge=1, le=5000)
+    collector_alert_interval_seconds: int = Field(default=30, ge=5, le=3600)
+    alert_cooldown_seconds: int = Field(default=300, ge=0, le=86_400)
+    alert_hysteresis_percent: float = Field(default=5.0, ge=0, le=20)
+    alert_tablespace_warning_percent: float = Field(default=80.0, gt=0, le=100)
+    alert_tablespace_critical_percent: float = Field(default=90.0, gt=0, le=100)
+    alert_cpu_warning_percent: float = Field(default=75.0, gt=0, le=100)
+    alert_cpu_critical_percent: float = Field(default=90.0, gt=0, le=100)
+    alert_session_warning_percent: float = Field(default=80.0, gt=0, le=100)
+    alert_session_critical_percent: float = Field(default=90.0, gt=0, le=100)
+    alert_blocking_seconds: int = Field(default=300, ge=0, le=86_400)
+    alerts_retention_days: int = Field(default=180, ge=7, le=3650)
 
     @property
     def collector_intervals(self) -> dict[str, int]:
@@ -174,6 +187,24 @@ class Settings(BaseSettings):
 
         if self.environment == "production" and self.allow_development_sysdba:
             raise ValueError("Development SYSDBA targets cannot be enabled in production")
+
+        for warning, critical, name in (
+            (
+                self.alert_tablespace_warning_percent,
+                self.alert_tablespace_critical_percent,
+                "tablespace",
+            ),
+            (self.alert_cpu_warning_percent, self.alert_cpu_critical_percent, "CPU"),
+            (
+                self.alert_session_warning_percent,
+                self.alert_session_critical_percent,
+                "session",
+            ),
+        ):
+            if warning >= critical:
+                raise ValueError(
+                    f"Alert {name} warning threshold must be below its critical threshold"
+                )
         return self
 
 

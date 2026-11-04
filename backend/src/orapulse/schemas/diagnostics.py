@@ -38,6 +38,23 @@ class SessionDiagnostic(BaseModel):
     sampled_at: str
 
 
+class SessionBlockingPair(BaseModel):
+    """One persisted waiter/blocker relationship within the same bounded snapshot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    waiter_sid: int
+    waiter_username: str | None
+    waiter_sql_id: str | None
+    waiter_seconds_in_wait: int | None
+    blocker_sid: int
+    blocker_username: str | None
+    blocker_status: str | None
+    blocker_program: str | None
+    blocker_in_sample: bool
+    root_blocker_sid: int
+
+
 class SessionSnapshotResponse(BaseModel):
     """One page of the most recent persisted session snapshot."""
 
@@ -49,6 +66,9 @@ class SessionSnapshotResponse(BaseModel):
     snapshot_count: int | None = None
     expected_interval_seconds: int
     rows: list[SessionDiagnostic]
+    blocking_pairs: list[SessionBlockingPair] = []
+    capability_status: str | None = None
+    capability_error: str | None = None
     offset: int
     next_offset: int | None
     has_more: bool
@@ -278,15 +298,17 @@ class TablespaceHistoryResponse(BaseModel):
 
 
 class TopSqlObservation(BaseModel):
-    """One bounded shared-pool SQL counter row; SQL text is never returned."""
+    """One bounded shared-pool SQL counter row; SQL text is optional and bounded."""
 
     model_config = ConfigDict(extra="forbid")
 
     sql_id: str
+    plan_hash_value: str | None
     elapsed_time_us: str | None
     cpu_time_us: str | None
     buffer_gets: str | None
     executions: str | None
+    sql_text: str | None
     sampled_at: str
 
 
@@ -301,6 +323,8 @@ class TopSqlSnapshotResponse(BaseModel):
     snapshot_count: int | None = None
     sort_by: TopSqlSort
     ranking_note: str
+    capability_status: str | None = None
+    capability_error: str | None = None
     rows: list[TopSqlObservation]
     offset: int
     next_offset: int | None

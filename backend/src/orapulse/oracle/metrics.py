@@ -76,6 +76,24 @@ METRIC_CATALOG: tuple[MetricDefinition, ...] = (
         "sessions.summary",
     ),
     MetricDefinition(
+        "sessions.utilization",
+        MetricGroup.SESSIONS,
+        "gauge",
+        "sessions",
+        "sessions",
+        "V$RESOURCE_LIMIT",
+        "sessions.resource_limits",
+    ),
+    MetricDefinition(
+        "sessions.limit",
+        MetricGroup.SESSIONS,
+        "gauge",
+        "sessions",
+        "sessions",
+        "V$RESOURCE_LIMIT",
+        "sessions.resource_limits",
+    ),
+    MetricDefinition(
         "workload.logical_reads",
         MetricGroup.WORKLOAD,
         "counter",
@@ -302,6 +320,13 @@ GROUP_QUERY_PARTS: dict[MetricGroup, tuple[MetricQuery, ...]] = {
             ),
             bounded=True,
         ),
+        MetricQuery(
+            "resource_limits",
+            text(
+                "SELECT resource_name, current_utilization, limit_value "
+                "FROM v$resource_limit WHERE resource_name IN ('sessions', 'processes')"
+            ),
+        ),
     ),
     MetricGroup.WORKLOAD: (
         MetricQuery(
@@ -367,7 +392,7 @@ GROUP_QUERY_PARTS: dict[MetricGroup, tuple[MetricQuery, ...]] = {
         MetricQuery(
             "top_sql",
             text(
-                "SELECT sql_id, elapsed_time, cpu_time, buffer_gets, executions "
+                "SELECT sql_id, plan_hash_value, elapsed_time, cpu_time, buffer_gets, executions "
                 "FROM v$sqlstats WHERE executions > 0 "
                 "ORDER BY elapsed_time DESC FETCH FIRST :row_limit ROWS ONLY"
             ),
@@ -375,6 +400,20 @@ GROUP_QUERY_PARTS: dict[MetricGroup, tuple[MetricQuery, ...]] = {
         ),
     ),
 }
+
+# Optional SQL-text variant of the fixed top-SQL statement. It is executed only when
+# ORAPULSE_COLLECTOR_SQL_TEXT_ENABLED is true. SUBSTR truncates the CLOB on the target so the
+# collector never transfers more than 1000 characters; persistence applies a tighter bound.
+TOP_SQL_TEXT_QUERY = MetricQuery(
+    "top_sql",
+    text(
+        "SELECT sql_id, plan_hash_value, elapsed_time, cpu_time, buffer_gets, executions, "
+        "SUBSTR(sql_text, 1, 1000) AS sql_text "
+        "FROM v$sqlstats WHERE executions > 0 "
+        "ORDER BY elapsed_time DESC FETCH FIRST :row_limit ROWS ONLY"
+    ),
+    bounded=True,
+)
 GROUP_QUERIES = {group: parts[0].statement for group, parts in GROUP_QUERY_PARTS.items()}
 CAPABILITY_QUERIES = {group.value: parts[0].statement for group, parts in GROUP_QUERY_PARTS.items()}
 
@@ -394,6 +433,7 @@ _OSSTAT_NAMES = {
     "busy_time": "host.cpu_busy_time_cs",
     "idle_time": "host.cpu_idle_time_cs",
 }
+_RESOURCE_LIMIT_NAMES = frozenset({"sessions", "processes"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,6 +520,52 @@ def identity_from_row(row: Mapping[str, object]) -> IdentitySnapshot:
         "|".join(part or "" for part in identity_parts).encode()
     ).hexdigest()
     return IdentitySnapshot(**values, fingerprint=fingerprint)
+
+
+def normalize_resource_limits(
+    rows: Sequence[Mapping[str, object]],
+    *,
+    max_rows: int = 200,
+) -> list[MetricValue]:
+    """Normalize V$RESOURCE_LIMIT rows; LIMIT_VALUE is text and may read ``UNLIMITED``."""
+
+    if not 1 <= max_rows <= 200:
+        raise ValueError("Collector row limit must be between 1 and 200")
+    values: list[MetricValue] = []
+    for row in rows[:max_rows]:
+        resource = safe_text(row["resource_name"], 32)
+        if resource is None or resource.casefold() not in _RESOURCE_LIMIT_NAMES:
+            continue
+        dimension = resource.casefold()
+        current = _decimal(row["current_utilization"])
+        if current is not None and current >= 0:
+            values.append(
+                MetricValue(
+                    "sessions.utilization",
+                    current,
+                    current,
+                    "gauge",
+                    "sessions",
+                    "sessions",
+                    "V$RESOURCE_LIMIT",
+                    dimension,
+                )
+            )
+        limit = _decimal(row["limit_value"])
+        if limit is not None and limit > 0:
+            values.append(
+                MetricValue(
+                    "sessions.limit",
+                    limit,
+                    limit,
+                    "gauge",
+                    "sessions",
+                    "sessions",
+                    "V$RESOURCE_LIMIT",
+                    dimension,
+                )
+            )
+    return values
 
 
 def normalize_rows(

@@ -10,7 +10,12 @@ from typing import Any, cast
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from orapulse.models.collection import SessionSample, TablespaceSample, TopSqlSample
+from orapulse.models.collection import (
+    SessionSample,
+    TablespaceSample,
+    TargetCapability,
+    TopSqlSample,
+)
 from orapulse.schemas.diagnostics import (
     MAX_DIAGNOSTIC_ROWS,
     MAX_TABLESPACE_HISTORY_POINTS,
@@ -149,6 +154,34 @@ class DiagnosticRepository:
             snapshot_count=snapshot_count,
             ordering=_session_ordering(),
         )
+
+    def session_rows_for_snapshot(self, target_id: str, run_id: str) -> tuple[SessionSample, ...]:
+        """Return the complete bounded session snapshot used to resolve blocker chains."""
+
+        return tuple(
+            self._session.scalars(
+                select(SessionSample)
+                .where(
+                    SessionSample.target_id == target_id,
+                    SessionSample.run_id == run_id,
+                )
+                .order_by(SessionSample.sid, SessionSample.id)
+                .limit(self.MAX_SNAPSHOT_ROWS)
+            ).all()
+        )
+
+    def capability_state(
+        self, target_id: str, capability_key: str
+    ) -> tuple[str, str | None] | None:
+        """Read the latest safe capability status for one fixed collector query."""
+
+        row = self._session.execute(
+            select(TargetCapability.status, TargetCapability.error_category).where(
+                TargetCapability.target_id == target_id,
+                TargetCapability.capability_key == capability_key,
+            )
+        ).one_or_none()
+        return (row.status, row.error_category) if row is not None else None
 
     def latest_tablespaces(
         self,

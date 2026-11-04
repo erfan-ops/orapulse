@@ -11,6 +11,7 @@ from orapulse.core.time import utc_iso
 from orapulse.models.collection import SessionSample, TablespaceSample, TopSqlSample
 from orapulse.repositories.diagnostics import DiagnosticRepository, SnapshotRows, decimal_percent
 from orapulse.schemas.diagnostics import (
+    SessionBlockingPair,
     SessionDiagnostic,
     SessionSnapshotResponse,
     TablespaceHistoryQuery,
@@ -59,6 +60,46 @@ def _snapshot_timestamp(value: datetime | None) -> str | None:
     return utc_iso(value) if value is not None else None
 
 
+def _root_blocker(rows_by_sid: dict[int, SessionSample], waiter_sid: int) -> int:
+    """Follow blocker references within the bounded snapshot, stopping at cycles."""
+
+    seen = {waiter_sid}
+    current = rows_by_sid[waiter_sid]
+    while current.blocking_session is not None and current.blocking_session not in seen:
+        seen.add(current.blocking_session)
+        blocker = rows_by_sid.get(current.blocking_session)
+        if blocker is None:
+            return current.blocking_session
+        current = blocker
+    return current.blocking_session if current.blocking_session is not None else current.sid
+
+
+def _blocking_pairs(rows: tuple[SessionSample, ...]) -> list[SessionBlockingPair]:
+    """Resolve waiter/blocker relationships only from rows in the same snapshot."""
+
+    rows_by_sid = {row.sid: row for row in rows}
+    pairs: list[SessionBlockingPair] = []
+    for row in rows:
+        if row.blocking_session is None:
+            continue
+        blocker = rows_by_sid.get(row.blocking_session)
+        pairs.append(
+            SessionBlockingPair(
+                waiter_sid=row.sid,
+                waiter_username=row.username,
+                waiter_sql_id=row.sql_id,
+                waiter_seconds_in_wait=row.seconds_in_wait,
+                blocker_sid=row.blocking_session,
+                blocker_username=blocker.username if blocker is not None else None,
+                blocker_status=blocker.status if blocker is not None else None,
+                blocker_program=blocker.program if blocker is not None else None,
+                blocker_in_sample=blocker is not None,
+                root_blocker_sid=_root_blocker(rows_by_sid, row.sid),
+            )
+        )
+    return pairs
+
+
 def read_session_snapshot(
     session: Session,
     target_id: str,
@@ -70,7 +111,8 @@ def read_session_snapshot(
     run_id: str | None = None,
     snapshot_count: int | None = None,
 ) -> SessionSnapshotResponse:
-    result: SnapshotRows[SessionSample] = DiagnosticRepository(session).latest_sessions(
+    repository = DiagnosticRepository(session)
+    result: SnapshotRows[SessionSample] = repository.latest_sessions(
         target_id,
         limit=limit,
         offset=offset,
@@ -78,6 +120,12 @@ def read_session_snapshot(
         run_id=run_id,
         snapshot_count=snapshot_count,
     )
+    snapshot_rows = (
+        repository.session_rows_for_snapshot(target_id, result.run_id)
+        if result.run_id is not None
+        else ()
+    )
+    capability = repository.capability_state(target_id, "sessions.diagnostics")
     return SessionSnapshotResponse(
         database_id=target_id,
         sampled_at=_snapshot_timestamp(result.sampled_at),
@@ -85,6 +133,9 @@ def read_session_snapshot(
         snapshot_count=result.row_count if result.run_id is not None else None,
         expected_interval_seconds=expected_interval_seconds,
         rows=[_session_observation(row) for row in result.rows],
+        blocking_pairs=_blocking_pairs(snapshot_rows),
+        capability_status=capability[0] if capability is not None else None,
+        capability_error=capability[1] if capability is not None else None,
         offset=result.offset,
         next_offset=result.next_offset,
         has_more=result.has_more,
@@ -162,7 +213,8 @@ def read_top_sql_snapshot(
     run_id: str | None = None,
     snapshot_count: int | None = None,
 ) -> TopSqlSnapshotResponse:
-    result: SnapshotRows[TopSqlSample] = DiagnosticRepository(session).latest_top_sql(
+    repository = DiagnosticRepository(session)
+    result: SnapshotRows[TopSqlSample] = repository.latest_top_sql(
         target_id,
         sort_by=sort_by,
         limit=limit,
@@ -171,6 +223,7 @@ def read_top_sql_snapshot(
         run_id=run_id,
         snapshot_count=snapshot_count,
     )
+    capability = repository.capability_state(target_id, "top_sql.top_sql")
     next_sort_token = (
         encode_top_sql_sort_token(
             sort_by=sort_by,
@@ -194,13 +247,17 @@ def read_top_sql_snapshot(
             "Ranked within the bounded SQL set captured by the collector; "
             "this is not a global ranking for alternate sort fields."
         ),
+        capability_status=capability[0] if capability is not None else None,
+        capability_error=capability[1] if capability is not None else None,
         rows=[
             TopSqlObservation(
                 sql_id=row.sql_id,
+                plan_hash_value=_decimal_string(row.plan_hash_value),
                 elapsed_time_us=_decimal_string(row.elapsed_time_us),
                 cpu_time_us=_decimal_string(row.cpu_time_us),
                 buffer_gets=_decimal_string(row.buffer_gets),
                 executions=_decimal_string(row.executions),
+                sql_text=row.sql_text,
                 sampled_at=utc_iso(row.sampled_at),
             )
             for row in result.rows

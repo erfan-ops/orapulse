@@ -1,4 +1,4 @@
-import { Activity, ArrowUpRight, ChevronDown, Database, LogOut, Moon, Shield, Sun, X } from 'lucide-react'
+import { Activity, ArrowUpRight, BellRing, ChevronDown, Database, LogOut, Moon, Shield, Sun, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
@@ -14,6 +14,7 @@ import { OverviewPage } from '../pages/OverviewPage'
 import { SignInPage } from '../pages/SignInPage'
 import { TargetsPage } from '../features/targets/TargetsPage'
 import { DatabaseDashboardPage } from '../features/metrics/DatabaseDashboardPage'
+import { AlertsPage } from '../features/alerts/AlertsPage'
 
 function HealthDot() {
   const liveness = useApiLiveness()
@@ -97,10 +98,13 @@ function Shell() {
       void queryClient.cancelQueries({ queryKey: ['metric-history'] })
       void queryClient.cancelQueries({ queryKey: ['overview'] })
       void queryClient.cancelQueries({ queryKey: ['diagnostics'] })
+      void queryClient.cancelQueries({ queryKey: ['alerts'] })
       queryClient.removeQueries({ queryKey: ['metric-history'] })
       queryClient.removeQueries({ queryKey: ['targets'] })
       queryClient.removeQueries({ queryKey: ['overview'] })
       queryClient.removeQueries({ queryKey: ['diagnostics'] })
+      queryClient.removeQueries({ queryKey: ['alerts'] })
+      queryClient.removeQueries({ queryKey: ['alert-target-rules'] })
     }
     previousPrincipal.current = principal
   }, [auth.loading, auth.user, queryClient])
@@ -120,6 +124,7 @@ function Shell() {
     void queryClient.invalidateQueries({ queryKey: ['metric-history'] })
     void queryClient.invalidateQueries({ queryKey: ['overview'] })
     void queryClient.invalidateQueries({ queryKey: ['diagnostics'] })
+    void queryClient.invalidateQueries({ queryKey: ['alerts'] })
   }, [queryClient])
   const handleDashboardDatabaseSelect = useCallback((databaseId: string) => {
     setSelectedDatabaseId(databaseId)
@@ -160,8 +165,11 @@ function Shell() {
             <NavLink to="/" end className={({ isActive }) => `nav-item ${isActive ? 'nav-item--active' : ''}`} onClick={() => setMenuOpen(false)}>
               <Activity size={17} /><span>Overview</span><span className="nav-item__key">01</span>
             </NavLink>
+            {auth.user && <NavLink to="/alerts" className={({ isActive }) => `nav-item ${isActive ? 'nav-item--active' : ''}`} onClick={() => setMenuOpen(false)}>
+              <BellRing size={17} /><span>Alerts</span><span className="nav-item__key">02</span>
+            </NavLink>}
             {auth.user?.role === 'admin' && <NavLink to="/databases" className={({ isActive }) => `nav-item ${isActive ? 'nav-item--active' : ''}`} onClick={() => setMenuOpen(false)}>
-              <Database size={17} /><span>Databases</span><span className="nav-item__key">02</span>
+              <Database size={17} /><span>Databases</span><span className="nav-item__key">03</span>
             </NavLink>}
             <span className="nav-item nav-item--disabled" title="User management is not implemented yet" aria-disabled="true">
               <Shield size={17} /><span>Access control</span><span className="nav-item__later">Later</span>
@@ -201,6 +209,7 @@ function Shell() {
             <Route path="/sign-in" element={auth.loading ? <SessionCheck /> : auth.user ? <SignInSuccessRedirect /> : <SignInPage />} />
             <Route path="/" element={auth.loading ? <SessionCheck /> : auth.user ? <OverviewPage onRefresh={refresh} canManageDatabases={auth.user.role === 'admin'} /> : <SignInRedirect />} />
             <Route path="/databases" element={<RequireRole role="admin"><TargetsPage /></RequireRole>} />
+            <Route path="/alerts" element={auth.loading ? <SessionCheck /> : auth.user ? <AlertsPage /> : <SignInRedirect />} />
             <Route path="/databases/:databaseId" element={auth.loading ? <SessionCheck /> : auth.user ? <DatabaseDashboardPage comparisonIds={comparisonIds} onDatabaseSelect={handleDashboardDatabaseSelect} /> : <SignInRedirect />} />
             <Route path="*" element={<div className="not-found"><h1>Page not found.</h1><Link to="/">Back to overview <ArrowUpRight size={15} /></Link></div>} />
           </Routes>

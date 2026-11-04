@@ -18,6 +18,7 @@ from orapulse.models.collection import CollectionRun
 from orapulse.models.target import MonitoredTarget
 from orapulse.oracle.connections import TargetConnectionManager
 from orapulse.oracle.metrics import MetricGroup
+from orapulse.worker.alerts import evaluate_once
 from orapulse.worker.repository import (
     acquire_collector_lease,
     active_targets,
@@ -57,6 +58,7 @@ class CollectorScheduler:
         self._lease_wait_logged = False
         self._known_target_count: int | None = None
         self._first_success_logged = False
+        self._next_alert_evaluation = 0.0
 
     def run(self, stop_event: Event) -> None:
         """Run until asked to stop, releasing the database lease after active work drains."""
@@ -111,6 +113,7 @@ class CollectorScheduler:
 
                 self._harvest_completed()
                 self._dispatch_due(executor, stop_event)
+                self._maybe_evaluate_alerts()
                 stop_event.wait(self._settings.collector_poll_interval_seconds)
         finally:
             self._halt.set()
@@ -141,6 +144,36 @@ class CollectorScheduler:
                 result = True
             session.commit()
             return result
+
+    def _maybe_evaluate_alerts(self) -> None:
+        """Run fixed alert rules on their own cadence from persisted central state."""
+
+        instant = monotonic()
+        if instant < self._next_alert_evaluation:
+            return
+        try:
+            with self._sessions() as session:
+                result = evaluate_once(session, self._settings)
+                session.commit()
+        except SQLAlchemyError as error:
+            self._next_alert_evaluation = instant + self._settings.collector_alert_interval_seconds
+            self._log_store_error("alert-evaluation", error)
+            return
+        self._next_alert_evaluation = instant + self._settings.collector_alert_interval_seconds
+        if (
+            result.alerts_opened
+            or result.alerts_escalated
+            or result.alerts_resolved
+            or result.alerts_reopened
+        ):
+            log.info(
+                "Alert evaluation persisted transitions",
+                targets_evaluated=result.targets_evaluated,
+                opened=result.alerts_opened,
+                escalated=result.alerts_escalated,
+                resolved=result.alerts_resolved,
+                reopened=result.alerts_reopened,
+            )
 
     def _dispatch_due(self, executor: ThreadPoolExecutor, stop_event: Event) -> None:
         available_slots = self._settings.collector_concurrency - len(self._pending)

@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
+from orapulse.api.alerts import router as alerts_router
 from orapulse.api.auth import _dummy_password_hash
 from orapulse.api.auth import router as auth_router
 from orapulse.api.diagnostics import router as diagnostics_router
@@ -159,6 +160,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(targets_router)
     application.include_router(metrics_router)
     application.include_router(overview_router)
+    application.include_router(alerts_router)
     application.include_router(diagnostics_router)
     return application
 

@@ -30,6 +30,7 @@ function renderAt(
     if (url.endsWith('/health/live')) return Response.json({ status: 'ok', checks: null })
     if (url.endsWith('/health/ready')) return Response.json({ status: 'ready', checks: { central_database: 'ok' } })
     if (url.endsWith('/api/v1/databases')) return Response.json([])
+    if (url.endsWith('/api/v1/alerts/summary')) return Response.json({ active_critical: 0, active_warning: 0, active_total: 0, resolved_total: 0, active_by_rule: {}, targets: [] })
     if (url.endsWith('/api/v1/auth/logout')) return new Response(null, { status: 204 })
     throw new Error(`Unexpected API request: ${url}`)
   })))
@@ -153,6 +154,9 @@ describe('application shell', () => {
   it('provides explicit theme controls, database scope, and truthful freshness state', async () => {
     renderAt('/')
     await screen.findByRole('heading', { name: 'Overview.' })
+    expect(screen.getByRole('link', { name: /Alerts/ })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Active alerts' })).toBeInTheDocument()
+    expect(screen.getByText('No active alerts are recorded for any target.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Switch to light theme' })).toBeInTheDocument()
     expect(screen.getByText('Data freshness unavailable')).toBeInTheDocument()
     const collectorRow = screen.getByText('Collector worker').closest<HTMLElement>('.connection-row')

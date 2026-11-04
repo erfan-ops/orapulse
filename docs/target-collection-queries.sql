@@ -87,7 +87,7 @@ CROSS JOIN v$instance i;
 -- 3. Sessions
 -- ---------------------------------------------------------------------------
 -- Group: sessions (default cadence 15 s).
--- Source view: V$SESSION
+-- Source views: V$SESSION, V$RESOURCE_LIMIT
 
 -- 3a. Session-state counts (summary). Unbounded aggregate.
 SELECT CASE
@@ -106,7 +106,7 @@ GROUP BY CASE
 
 -- 3b. Diagnostic sample (diagnostics). Bounded by :row_limit.
 -- Returns active user sessions and any session blocking another; no SQL text
--- and no bind values. A small sample, not a full session list.
+-- and no bind values, and no serial#. A small sample, not a full session list.
 SELECT sid,
        username,
        status,
@@ -123,6 +123,16 @@ WHERE type = 'USER'
 ORDER BY CASE WHEN blocking_session IS NOT NULL THEN 0 ELSE 1 END,
          seconds_in_wait DESC
 FETCH FIRST :row_limit ROWS ONLY;
+
+-- 3c. Session and process limits (resource_limits). Unbounded; the predicate
+-- returns at most two rows. CURRENT_UTILIZATION is numeric text and LIMIT_VALUE
+-- is text that may read `UNLIMITED`; a non-numeric or non-positive limit is
+-- skipped, so the utilization rule never fabricates a percentage.
+SELECT resource_name,
+       current_utilization,
+       limit_value
+FROM v$resource_limit
+WHERE resource_name IN ('sessions', 'processes');
 
 -- ---------------------------------------------------------------------------
 -- 4. Workload
@@ -211,8 +221,10 @@ FETCH FIRST :row_limit ROWS ONLY;
 -- Source view: V$SQLSTATS
 -- Bounded by :row_limit, which uses ORAPULSE_COLLECTOR_SQL_MAX_ROWS (default
 -- 20, allowed 1..100), not ORAPULSE_COLLECTOR_MAX_ROWS.
--- SQL IDs and numeric counters only; no SQL text, no bind values.
+-- SQL IDs, plan hash where available, and numeric counters only by default;
+-- no SQL text and no bind values.
 SELECT sql_id,
+       plan_hash_value,
        elapsed_time,
        cpu_time,
        buffer_gets,
@@ -221,6 +233,24 @@ FROM v$sqlstats
 WHERE executions > 0
 ORDER BY elapsed_time DESC
 FETCH FIRST :row_limit ROWS ONLY;
+
+-- 8b. OPTIONAL bounded SQL text (default OFF). Runs instead of 8a only when
+-- ORAPULSE_COLLECTOR_SQL_TEXT_ENABLED=true. SUBSTR bounds the CLOB to 1000
+-- characters at the target; the collector then stores at most
+-- ORAPULSE_COLLECTOR_SQL_TEXT_MAX_CHARS (default 200, allowed 50..1000).
+-- Bind values are never selected. Review this opt-in with the target
+-- administrator because SQL text may contain literals or sensitive context.
+-- SELECT sql_id,
+--        plan_hash_value,
+--        elapsed_time,
+--        cpu_time,
+--        buffer_gets,
+--        executions,
+--        SUBSTR(sql_text, 1, 1000) AS sql_text
+-- FROM v$sqlstats
+-- WHERE executions > 0
+-- ORDER BY elapsed_time DESC
+-- FETCH FIRST :row_limit ROWS ONLY;
 
 -- ============================================================================
 -- Privilege summary
@@ -240,6 +270,7 @@ FETCH FIRST :row_limit ROWS ONLY;
 -- | V$INSTANCE                       | identity; first statement of every group  |
 -- | V$VERSION                        | identity; first statement of every group  |
 -- | V$SESSION                        | sessions.summary, sessions.diagnostics    |
+-- | V$RESOURCE_LIMIT                 | sessions.resource_limits                  |
 -- | V$SYSSTAT                        | workload.counters                         |
 -- | V$OSSTAT                         | workload.host_cpu                         |
 -- | V$SYSTEM_WAIT_CLASS              | waits.classes                             |
@@ -270,6 +301,7 @@ FETCH FIRST :row_limit ROWS ONLY;
 --                      'V_$INSTANCE',
 --                      'V_$VERSION',
 --                      'V_$SESSION',
+--                      'V_$RESOURCE_LIMIT',
 --                      'V_$SYSSTAT',
 --                      'V_$OSSTAT',
 --                      'V_$SYSTEM_WAIT_CLASS',
