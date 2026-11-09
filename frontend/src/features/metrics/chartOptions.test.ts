@@ -22,6 +22,15 @@ function option(series: LineChartSeries[] = [cpu]) {
 }
 
 describe('ECharts line option builder', () => {
+  it('exposes twelve unique categorical slots per theme and preserves the active first three', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      expect(CHART_PALETTES[theme]).toHaveLength(12)
+      expect(new Set(CHART_PALETTES[theme]).size).toBe(12)
+    }
+    expect(CHART_PALETTES.light.slice(0, 3)).toEqual(['#2a78d6', '#eda100', '#e87ba4'])
+    expect(CHART_PALETTES.dark.slice(0, 3)).toEqual(['#3987e5', '#c98500', '#d55181'])
+  })
+
   it('builds an empty safe option with a single axis and no redundant legend', () => {
     const built = option()
     expect(built.legend.show).toBe(false)

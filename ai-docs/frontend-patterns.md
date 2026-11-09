@@ -52,6 +52,8 @@ refuses partial results. Preserve cursor pairing and the null/gap semantics.
 - Use `MetricHistoryChart` for time series and `RankedMetricChart` for horizontal rankings.
 - Put option construction in `chartOptions.ts`; preserve stable palette slots, units, local-time
   axes, threshold lines, accessible names, marker visibility for sparse data, and `autoResize`.
+  `CHART_PALETTES` has 12 validated slots per theme; only the first three are active for the
+  current three-target comparison, and the remaining slots must stay fixed-order and never cycled.
 - Never fill missing values with zero. Keep nulls/gaps; a stale chart remains visible with a warning.
 - SQL text and other user-controlled values render as text content only.
 

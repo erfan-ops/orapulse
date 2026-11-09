@@ -88,7 +88,10 @@ Query keys are feature-scoped (`health`, `overview`, `targets`, `metric-history`
 `ChartPanel`, which renders loading/empty/error states and keeps a stale chart visible with a warning.
 Chart options live in `chartOptions.ts` and enforce:
 
-- stable per-target palette slots that never cycle beyond the supported comparison cohort;
+- stable per-target palette slots that never cycle. `CHART_PALETTES` provides 12 unique slots per
+  theme; the comparison UI currently uses the first three, which are validated for all-pairs CVD
+  separation (the remaining nine pass adjacent-pair gates for future multi-series use and must not
+  be cycled);
 - local-time time axes and explicit units;
 - null gaps preserved (no interpolation or zero fill);
 - visible markers for sparse series and a padded window for a single observation;

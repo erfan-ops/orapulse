@@ -34,7 +34,7 @@ export function DatabaseScope({
     [targets.data],
   )
   const paletteEligibleIds = useMemo(
-    () => new Set((targets.data ?? []).map((target) => target.id).sort((left, right) => left.localeCompare(right)).slice(0, 3)),
+    () => new Set((targets.data ?? []).map((target) => target.id).sort((left, right) => left.localeCompare(right)).slice(0, 12)),
     [targets.data],
   )
   const availableIds = useMemo(

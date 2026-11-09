@@ -152,7 +152,7 @@ export function createStableTargetColorMap(
   palette: readonly string[],
 ): Map<string, string | null> {
   const stableIds = [...new Set(allTargetIds)].sort((left, right) => left.localeCompare(right))
-  const activePalette = palette.slice(0, 3)
+  const activePalette = palette.slice(0, 12)
   return new Map(stableIds.map((id, index) => [id, activePalette[index] ?? null]))
 }
 

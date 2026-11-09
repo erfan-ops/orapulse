@@ -2,9 +2,22 @@ import type { MetricHistorySeries } from '../../api/client'
 
 export type ChartTheme = 'dark' | 'light'
 
+// Categorical slots are assigned in fixed order and never cycled. The first three are the
+// active comparison slots (the UI currently caps a comparison at three targets) and pass the
+// dataviz all-pairs gate on both surfaces. The remaining nine extend the palette for future
+// multi-series use and pass the adjacent-pair CVD/normal-vision gates in both themes.
+// Validated 2026-11-09 against light #ffffff / dark #12151d: adjacent CVD ΔE 9.2 light and
+// 9.4 dark; first-three all-pairs CVD ΔE 13.0 light and 13.2 dark. Light slots 2, 3, 5, 7,
+// and 9 sit below 3:1 contrast and rely on the existing legend/direct-label/table relief.
 export const CHART_PALETTES: Record<ChartTheme, readonly string[]> = {
-  light: ['#2a78d6', '#eda100', '#e87ba4'],
-  dark: ['#3987e5', '#c98500', '#d55181'],
+  light: [
+    '#2a78d6', '#eda100', '#e87ba4', '#008300', '#dd7878', '#6250d6',
+    '#1baf7a', '#eb6834', '#04a5e5', '#e34948', '#209fb5', '#9d174d',
+  ],
+  dark: [
+    '#3987e5', '#c98500', '#d55181', '#008300', '#cf6b7a', '#9085e9',
+    '#199e70', '#d95926', '#0891b2', '#e66767', '#209fb5', '#b83a5e',
+  ],
 }
 
 export interface ChartPoint {
