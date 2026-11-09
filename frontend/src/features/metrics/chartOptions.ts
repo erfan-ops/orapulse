@@ -165,6 +165,7 @@ export interface RankedBarOptionInput {
   unit: string
   rows: readonly { label: string; value: number | null }[]
   theme: ChartTheme
+  color?: string | undefined
 }
 
 export function buildRankedBarOption(input: RankedBarOptionInput) {
@@ -174,7 +175,7 @@ export function buildRankedBarOption(input: RankedBarOptionInput) {
   const gridLine = dark ? '#2c2c2a' : '#e1e0d9'
   const axis = dark ? '#383835' : '#c3c2b7'
   const surface = dark ? '#12151d' : '#ffffff'
-  const color = CHART_PALETTES[input.theme][0] ?? '#3987e5'
+  const color = input.color ?? CHART_PALETTES[input.theme][0] ?? '#3987e5'
   const maximumLabel = input.rows.reduce((maximum, row) => Math.max(maximum, row.label.length), 0)
   const left = Math.min(190, Math.max(92, maximumLabel * 7 + 18))
 

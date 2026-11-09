@@ -26,6 +26,7 @@ interface MetricRankingChartProps {
   rows: readonly MetricRankingRow[]
   unit: string
   theme: ChartTheme
+  color?: string | undefined
   durationMilliseconds: number
   loading: boolean
   refreshing: boolean
@@ -57,6 +58,7 @@ export function RankedMetricChart({
   rows,
   unit,
   theme,
+  color,
   durationMilliseconds,
   loading,
   refreshing,
@@ -82,6 +84,7 @@ export function RankedMetricChart({
       unit,
       rows: chartRows.map((row) => ({ label: row.label, value: row.value ?? null })),
       theme,
+      color,
     })
     : null
   const state = loading

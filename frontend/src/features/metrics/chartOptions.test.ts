@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLineChartOption, CHART_PALETTES, IncompatibleChartUnitsError, metricSeriesFromHistory } from './chartOptions'
+import { buildLineChartOption, buildRankedBarOption, CHART_PALETTES, IncompatibleChartUnitsError, metricSeriesFromHistory } from './chartOptions'
 import type { LineChartSeries } from './chartOptions'
 import type { MetricHistorySeries } from '../../api/client'
 
@@ -29,6 +29,26 @@ describe('ECharts line option builder', () => {
     }
     expect(CHART_PALETTES.light.slice(0, 3)).toEqual(['#2a78d6', '#eda100', '#e87ba4'])
     expect(CHART_PALETTES.dark.slice(0, 3)).toEqual(['#3987e5', '#c98500', '#d55181'])
+  })
+
+  it('uses the chosen database color for ranked bars and keeps the palette default otherwise', () => {
+    const chosen = buildRankedBarOption({
+      title: 'Wait time rate',
+      description: 'Ranked wait classes.',
+      unit: 'centiseconds_per_second',
+      rows: [{ label: 'User I/O', value: 5 }],
+      theme: 'dark',
+      color: '#cf6b7a',
+    })
+    const fallback = buildRankedBarOption({
+      title: 'Wait time rate',
+      description: 'Ranked wait classes.',
+      unit: 'centiseconds_per_second',
+      rows: [{ label: 'User I/O', value: 5 }],
+      theme: 'dark',
+    })
+    expect(chosen.series[0]?.itemStyle.color).toBe('#cf6b7a')
+    expect(fallback.series[0]?.itemStyle.color).toBe(CHART_PALETTES.dark[0])
   })
 
   it('builds an empty safe option with a single axis and no redundant legend', () => {

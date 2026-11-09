@@ -125,9 +125,9 @@ describe('metric history page assembly', () => {
     expect(map.get('target-d')).toBeNull()
   })
 
-  it('caps categorical identity colors at the validated three-series all-pairs set', () => {
+  it('assigns stable colors from the full palette and facets targets beyond palette capacity', () => {
     const palette = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']
-    const map = createStableTargetColorMap(['a', 'b', 'c', 'd', 'e'], palette)
-    expect([...map.values()]).toEqual(['one', 'two', 'three', null, null])
+    const map = createStableTargetColorMap(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], palette)
+    expect([...map.values()]).toEqual(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', null])
   })
 })

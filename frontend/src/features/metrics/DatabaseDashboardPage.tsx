@@ -478,6 +478,7 @@ export function DatabaseDashboardPage({ comparisonIds = [], onDatabaseSelect }: 
         to={bounds.to}
         durationMilliseconds={durationMilliseconds}
         theme={theme}
+        color={targetColor(databaseId)}
       />
 
       <aside className="metric-dashboard__footnote" aria-label="Metric history limitations">

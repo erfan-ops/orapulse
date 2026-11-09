@@ -8,7 +8,7 @@ import { SortableTable } from '../../components/SortableTable'
 import type { TableColumn } from '../../components/SortableTable'
 import { useAuth } from '../auth/useAuth'
 import type { ChartTheme, ChartPoint, LineChartSeries } from './chartOptions'
-import { buildLineChartOption, formatLocalTimestamp, formatMetricValue, metricSeriesFromHistory, CHART_PALETTES } from './chartOptions'
+import { buildLineChartOption, formatLocalTimestamp, formatMetricValue, metricSeriesFromHistory } from './chartOptions'
 import { HistoryPageLimitError, HistoryPaginationError, latestPoint } from './metricHistory'
 import { MetricHistoryChart } from './MetricHistoryChart'
 import { RankedMetricChart } from './RankedMetricChart'
@@ -33,6 +33,7 @@ interface InsightProps {
   to: string
   durationMilliseconds: number
   theme: ChartTheme
+  color: string
 }
 
 interface SnapshotRow {
@@ -490,12 +491,11 @@ function TopSqlDetails({ databaseId, sortBy, label }: { databaseId: string; sort
   </div>
 }
 
-export function OperationalInsights({ databaseId, primaryName, from, to, durationMilliseconds, theme }: InsightProps) {
+export function OperationalInsights({ databaseId, primaryName, from, to, durationMilliseconds, theme, color }: InsightProps) {
   const { user } = useAuth()
   const [selectedSqlKey, setSelectedSqlKey] = useState<TopSqlSort>('elapsed_time_us')
   const [selectedWaitClass, setSelectedWaitClass] = useState('')
   const [selectedTablespace, setSelectedTablespace] = useState('')
-  const palette = CHART_PALETTES[theme]
   const selectedSqlOption = TOP_SQL_OPTIONS.find((option) => option.key === selectedSqlKey) ?? TOP_SQL_OPTIONS[0]!
   const requests = useMemo(() => [
     { databaseId, keys: ['waits.time_waited'], from, to },
@@ -518,8 +518,8 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
   const selectedWaitSeries = waitSeries.find((series) => series.dimension === activeWaitClass)
   const waitFreshness = seriesFreshness(selectedWaitSeries ? [selectedWaitSeries] : waitSeries, now)
   const waitTrendBase = selectedWaitSeries
-    ? metricSeriesFromHistory(selectedWaitSeries, activeWaitClass, palette[0] ?? '#3987e5')
-    : { name: activeWaitClass || 'Wait class', unit: 'centiseconds_per_second', color: palette[0] ?? '#3987e5', points: [] }
+    ? metricSeriesFromHistory(selectedWaitSeries, activeWaitClass, color)
+    : { name: activeWaitClass || 'Wait class', unit: 'centiseconds_per_second', color, points: [] }
   const waitTrend = withCollectionGapMarkers(waitTrendBase, selectedWaitSeries?.expected_interval_seconds)
   const waitOption = waitTrend.points.some((point) => point.value !== null)
     ? buildLineChartOption({ title: 'Wait time rate', description: 'One selected non-idle wait class; valid per-second rates only.', unit: 'centiseconds_per_second', series: [waitTrend], theme, durationMilliseconds })
@@ -533,7 +533,7 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
   const activeTablespace = tablespaceNames.includes(selectedTablespace) ? selectedTablespace : tablespaceNames[0] ?? ''
   const selectedUsed = usedSeries.find((series) => series.dimension === activeTablespace)
   const selectedCapacity = capacitySeries.find((series) => series.dimension === activeTablespace)
-  const storageColor = palette[0] ?? '#3987e5'
+  const storageColor = color
   const storageIntervalSeconds = (selectedUsed ?? selectedCapacity)?.expected_interval_seconds
   const utilizationSeries = withCollectionGapMarkers(pairedTablespaceHistory(selectedUsed, selectedCapacity, 'percent', storageColor), storageIntervalSeconds)
   const usedHistorySeries = withCollectionGapMarkers(pairedTablespaceHistory(selectedUsed, selectedCapacity, 'bytes', storageColor), storageIntervalSeconds)
@@ -574,6 +574,7 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
           rows={waitRows}
           unit="centiseconds_per_second"
           theme={theme}
+          color={color}
           durationMilliseconds={durationMilliseconds}
           loading={waitResult?.isLoading === true || waitResult?.isPlaceholderData === true}
           refreshing={waitResult?.isFetching === true}
@@ -678,6 +679,7 @@ export function OperationalInsights({ databaseId, primaryName, from, to, duratio
         rows={sqlRows}
         unit={selectedSqlUnit}
         theme={theme}
+        color={color}
         durationMilliseconds={durationMilliseconds}
         loading={sqlResult?.isLoading === true || sqlResult?.isPlaceholderData === true}
         refreshing={sqlResult?.isFetching === true}

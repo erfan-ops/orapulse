@@ -1,5 +1,5 @@
 import { ChevronDown, Database } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import { useAuth } from '../auth/useAuth'
@@ -23,6 +23,27 @@ export function DatabaseScope({
   onDatabaseSelect,
 }: DatabaseScopeProps) {
   const { user } = useAuth()
+  const compareMenuRef = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const menu = compareMenuRef.current
+      if (!menu?.open) return
+      if (event.target instanceof Node && menu.contains(event.target)) return
+      menu.open = false
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      const menu = compareMenuRef.current
+      if (event.key !== 'Escape' || !menu?.open) return
+      menu.open = false
+      menu.querySelector('summary')?.focus()
+    }
+    document.addEventListener('pointerdown', closeOnOutsidePointer)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePointer)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [])
   const targets = useQuery({
     queryKey: ['targets'],
     queryFn: api.listTargets,
@@ -91,7 +112,7 @@ export function DatabaseScope({
         </select>
         <ChevronDown size={14} aria-hidden="true" />
       </label>
-      <details className="database-scope__compare">
+      <details className="database-scope__compare" ref={compareMenuRef}>
         <summary aria-label="Compare databases">Compare <span>{filteredComparisons.length || '—'}</span></summary>
         <div className="database-scope__menu" role="group" aria-label="Databases to compare">
           <p>Select up to two additional databases from the stable comparison palette. The primary database may be any enabled target and will be shown alone if it has no palette slot.</p>

@@ -94,6 +94,9 @@ Chart options live in `chartOptions.ts` and enforce:
   be cycled);
 - local-time time axes and explicit units;
 - null gaps preserved (no interpolation or zero fill);
+- the selected database's stable color is reused by single-target diagnostic charts (wait trend and
+  ranked waits, workload-ranked SQL, tablespace used/utilization); comparison charts use each
+  target's own stable color;
 - visible markers for sparse series and a padded window for a single observation;
 - threshold mark lines where configured;
 - responsive `autoResize` and accessible chart names.

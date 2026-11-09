@@ -7,8 +7,21 @@ import { AuthContext } from '../auth/auth-context'
 import { ThemeProvider } from '../theme/ThemeProvider'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { DatabaseDashboardPage } from './DatabaseDashboardPage'
+import { CHART_PALETTES } from './chartOptions'
 
-vi.mock('echarts-for-react', () => ({ default: (props: { role?: string; 'aria-label'?: string }) => <div role={props.role} aria-label={props['aria-label']} /> }))
+vi.mock('echarts-for-react', () => ({
+  default: (props: {
+    role?: string
+    'aria-label'?: string
+    option?: { color?: string[]; series?: { itemStyle?: { color?: string } }[] }
+  }) => (
+    <div
+      role={props.role}
+      aria-label={props['aria-label']}
+      data-chart-color={props.option?.series?.[0]?.itemStyle?.color ?? props.option?.color?.[0]}
+    />
+  ),
+}))
 
 const target: Target = {
   id: 'db-a', display_name: 'Main database', host: 'localhost', port: 1521, service_name: 'test', username: 'monitor',
@@ -150,12 +163,26 @@ describe('database metric dashboard', () => {
       }] })
       return history(id)
     }
-    renderDashboard({ role: 'admin', responseFor })
+    renderDashboard({
+      role: 'admin',
+      responseFor,
+      targets: [{ ...target, id: 'db-0', display_name: 'Earlier palette target' }, target],
+    })
     await screen.findByRole('heading', { name: 'Wait pressure' })
     expect(await screen.findByRole('heading', { name: 'Tablespace capacity and temporary use' })).toBeInTheDocument()
     expect(screen.getByText(/Temporary used bytes only/)).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Observed SQL workload' })).toBeInTheDocument()
     expect(screen.getByText(/not a global ranking/)).toBeInTheDocument()
+    const chosenColor = CHART_PALETTES.dark[1]
+    for (const name of [
+      /Latest wait-time rates/,
+      /Selected wait-class trend/,
+      /Used space/,
+      /Utilization history/,
+      /SQL IDs/,
+    ]) {
+      expect(await screen.findByRole('img', { name })).toHaveAttribute('data-chart-color', chosenColor)
+    }
     const requests = vi.mocked(api.getMetricHistory).mock.calls.map((call) => call[1].keys)
     expect(requests.some((keys) => keys.includes('waits.time_waited'))).toBe(true)
     expect(requests.some((keys) => keys.includes('storage.tablespace_used_bytes') && keys.includes('storage.tablespace_capacity_bytes'))).toBe(true)
@@ -311,17 +338,18 @@ describe('database metric dashboard', () => {
   })
 
   it('shows an unsupported Admin primary alone and does not cycle comparison colors', async () => {
-    const first = { ...target, id: 'db-a', display_name: 'Palette slot one' }
-    const second = { ...target, id: 'db-b', display_name: 'Palette slot two' }
-    const third = { ...target, id: 'db-c', display_name: 'Palette slot three' }
-    const fourth = { ...target, id: 'db-d', display_name: 'Outside palette one' }
-    const fifth = { ...target, id: 'db-z', display_name: 'Unsupported primary' }
+    const paletteTargets = Array.from({ length: 12 }, (_, index) => ({
+      ...target,
+      id: `db-${String(index).padStart(2, '0')}`,
+      display_name: `Palette slot ${index + 1}`,
+    }))
+    const unsupported = { ...target, id: 'db-z', display_name: 'Unsupported primary' }
     vi.spyOn(api, 'getMetricHistory').mockImplementation(async (id) => history(id))
-    vi.spyOn(api, 'listTargets').mockResolvedValue([fifth, second, fourth, first, third])
+    vi.spyOn(api, 'listTargets').mockResolvedValue([unsupported, ...paletteTargets])
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/databases/db-z']}><ThemeProvider>
       <AuthContext.Provider value={{ user: admin, csrfToken: admin.csrf_token, loading: false, error: null, login: async () => undefined, logout: async () => undefined, refresh: async () => undefined }}>
-        <Routes><Route path="/databases/:databaseId" element={<DatabaseDashboardPage comparisonIds={['db-a', 'db-b', 'db-c', 'db-d']} />} /></Routes>
+        <Routes><Route path="/databases/:databaseId" element={<DatabaseDashboardPage comparisonIds={paletteTargets.slice(0, 4).map((item) => item.id)} />} /></Routes>
       </AuthContext.Provider>
     </ThemeProvider></MemoryRouter></QueryClientProvider>)
     await screen.findByRole('img', { name: /CPU utilization/ })

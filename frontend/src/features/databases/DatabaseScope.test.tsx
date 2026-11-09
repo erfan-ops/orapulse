@@ -50,12 +50,13 @@ function renderScope(
   enabledIds = databases.map(({ id }) => id),
   initialSelectedDatabaseId = '',
   initialComparisonIds: string[] = [],
+  targets = databases,
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
     const url = String(input)
     if (url.endsWith('/api/v1/auth/me')) return Response.json({ ...admin, role })
-    return Response.json(databases.map((target) => ({ ...target, enabled: enabledIds.includes(target.id) })))
+    return Response.json(targets.map((target) => ({ ...target, enabled: enabledIds.includes(target.id) })))
   }))
   const onComparisonChange = vi.fn()
   const onSelectionChange = vi.fn()
@@ -83,11 +84,50 @@ describe('global database scope', () => {
     fireEvent.click(screen.getByText('Compare'))
     const firstComparison = await screen.findByRole('checkbox', { name: 'Database 0' })
     expect(firstComparison).toBeDisabled()
+    const third = screen.getByRole('checkbox', { name: 'Database 3' })
+    const fourth = screen.getByRole('checkbox', { name: 'Database 4' })
+    expect(third).not.toBeDisabled()
+    expect(fourth).not.toBeDisabled()
+    expect(screen.queryByText(/comparison unavailable/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Database 1' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Database 2' }))
-    expect(screen.getByRole('checkbox', { name: /Database 3 · comparison unavailable/ })).toBeDisabled()
-    expect(screen.getByRole('checkbox', { name: /Database 4 · comparison unavailable/ })).toBeDisabled()
+    // The two-comparison cap disables the rest, but they remain in the palette.
+    expect(third).toBeDisabled()
+    expect(fourth).toBeDisabled()
     expect(onComparisonChange).toHaveBeenLastCalledWith(['db-1', 'db-2'])
+  })
+
+  it('closes the comparison menu on an outside pointer down or Escape', async () => {
+    renderScope()
+    await screen.findByRole('combobox', { name: 'Selected database' })
+    const summary = screen.getByText('Compare')
+    const details = summary.closest('details') as HTMLDetailsElement
+    expect(details).not.toBeNull()
+
+    details.open = true
+    fireEvent.pointerDown(summary)
+    expect(details.open).toBe(true)
+
+    fireEvent.pointerDown(document.body)
+    expect(details.open).toBe(false)
+
+    details.open = true
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(details.open).toBe(false)
+    expect(document.activeElement).toBe(summary)
+  })
+
+  it('marks targets beyond the twelve-slot comparison palette as unavailable', async () => {
+    const many = Array.from({ length: 13 }, (_, index) => ({
+      ...databases[0]!,
+      id: `db-${String(index).padStart(2, '0')}`,
+      display_name: `Database ${index}`,
+    }))
+    renderScope('admin', many.map(({ id }) => id), '', [], many)
+    await screen.findByRole('combobox', { name: 'Selected database' })
+    fireEvent.click(screen.getByText('Compare'))
+    expect(await screen.findByRole('checkbox', { name: 'Database 11' })).not.toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Database 12 · comparison unavailable/ })).toBeDisabled()
   })
 
   it('filters disabled, duplicate, primary, and overflow comparison IDs', async () => {
