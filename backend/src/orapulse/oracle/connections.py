@@ -108,8 +108,8 @@ def build_connect_args(
     target: TargetConnection,
     password: str,
     *,
-    connect_timeout: float = 5.0,
-    call_timeout_ms: int = 10_000,
+    connect_timeout: float = 15.0,
+    call_timeout_ms: int = 30_000,
 ) -> dict[str, object]:
     """Build bounded driver arguments with explicit SYSDBA and read-only intent."""
 
@@ -159,7 +159,7 @@ class _ManagedTarget:
 
 _MAX_TARGETS: Final = 64
 _MAX_PER_TARGET: Final = 1
-_MAX_GLOBAL: Final = 8
+_MAX_GLOBAL: Final = 16
 
 
 class TargetConnectionManager:
@@ -172,8 +172,8 @@ class TargetConnectionManager:
         max_targets: int = _MAX_TARGETS,
         max_global_connections: int = _MAX_GLOBAL,
         max_per_target_connections: int = _MAX_PER_TARGET,
-        connect_timeout: float = 5.0,
-        call_timeout_ms: int = 10_000,
+        connect_timeout: float = 30.0,
+        call_timeout_ms: int = 60_000,
     ) -> None:
         if not 1 <= max_targets <= _MAX_TARGETS:
             raise ValueError("Target limit must be between 1 and 64")

@@ -36,9 +36,9 @@ def create_central_engine(settings: Settings) -> Engine:
     return create_engine(
         settings.database_url.get_secret_value(),
         pool_pre_ping=True,
-        pool_size=5,
+        pool_size=12,
         max_overflow=0,
-        pool_timeout=5,
+        pool_timeout=15,
         pool_recycle=1800,
     )
 

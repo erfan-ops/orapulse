@@ -22,6 +22,7 @@ Use the repository [README](../README.md) for current Windows PowerShell setup, 
 - [Metrics, collection sources, history and capabilities](metrics.md) (bounded Step 3 collection and Step 4 history/retention implemented offline; live Oracle source/privilege compatibility remains unverified).
 - [Data model and migrations](data-model.md) (security/registry, collection persistence, Step 4 history/retention indexes, and Step 7 alert tables — migrations `0002`–`0005` remain unapplied by this session).
 - [Architecture decisions](architecture-decisions.md).
+- [Oracle metrics query reference](oracle-metrics-reference.md) (every SQL statement OraPulse runs against a monitored target: origin, Oracle semantics, units, derived values, analysis uses, and limitations).
 - [Implementation plan and verified checks](implementation-plan.md).
 
 ## Future guides
