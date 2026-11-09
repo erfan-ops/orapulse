@@ -57,6 +57,7 @@ class AlertRepository:
     MAX_EVENT_ROWS = 200
     MAX_DELETE_BATCH = 5_000
     MAX_FLEET_TARGETS = 64
+    MAX_OFFSET = 100_000
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -211,6 +212,8 @@ class AlertRepository:
             raise AlertQueryLimitError("Alert page size is outside supported bounds")
         if offset < 0:
             raise AlertQueryLimitError("Alert page offset must not be negative")
+        if offset > self.MAX_OFFSET:
+            raise AlertQueryLimitError("Alert page offset is outside supported bounds")
 
         conditions: list[Any] = []
         if status is not None:

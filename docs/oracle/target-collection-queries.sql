@@ -21,18 +21,18 @@
 -- * Every target connection is opened by the bounded target connection manager.
 --   A driver hook runs `SET TRANSACTION READ ONLY` (section 0) before any SELECT,
 --   so all statements below execute inside an Oracle read-only transaction.
--- * Driver call timeout is 10,000 ms; TCP connect timeout is 5 s. At most one
---   connection per target and eight across all targets.
+-- * Driver call timeout is 60,000 ms; TCP connect timeout is 30 s. At most one
+--   connection per target and 16 across all targets.
 -- * `:row_limit` is a numeric bind variable, never string concatenation:
 --     - sessions.diagnostics, storage.tablespaces, storage.temporary use
---       ORAPULSE_COLLECTOR_MAX_ROWS   (default 50, allowed 1..200)
+--       ORAPULSE_COLLECTOR_MAX_ROWS   (default 100, allowed 1..200)
 --     - top_sql.top_sql uses
---       ORAPULSE_COLLECTOR_SQL_MAX_ROWS (default 20, allowed 1..100)
+--       ORAPULSE_COLLECTOR_SQL_MAX_ROWS (default 50, allowed 1..100)
 --   The adapter fetches at most `row_limit + 1` rows and records an
 --   `invalid_result` failure if more arrive.
 -- * waits.classes has a fixed `FETCH FIRST 20 ROWS ONLY` (no bind variable).
 -- * To run a statement manually in a plain SQL client, replace `:row_limit`
---   with an integer literal (for example 50). The application never does this.
+--   with an integer literal (for example 100). The application never does this.
 -- * Oracle 19c syntax. No `DBA_HIST_*`, AWR, ASH, or `V$ACTIVE_SESSION_HISTORY`
 --   access; no SQL text or bind capture; no RAC/`GV$` collection.
 -- * Each group records its own capability outcome from the real query result, so
@@ -237,7 +237,7 @@ FETCH FIRST :row_limit ROWS ONLY;
 -- 8b. OPTIONAL bounded SQL text (default OFF). Runs instead of 8a only when
 -- ORAPULSE_COLLECTOR_SQL_TEXT_ENABLED=true. SUBSTR bounds the CLOB to 1000
 -- characters at the target; the collector then stores at most
--- ORAPULSE_COLLECTOR_SQL_TEXT_MAX_CHARS (default 200, allowed 50..1000).
+-- ORAPULSE_COLLECTOR_SQL_TEXT_MAX_CHARS (default 1000, allowed 50..1000).
 -- Bind values are never selected. Review this opt-in with the target
 -- administrator because SQL text may contain literals or sensitive context.
 -- SELECT sql_id,

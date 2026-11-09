@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     )
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    max_request_body_bytes: int = Field(default=65_536, ge=1_024, le=1_048_576)
+    database_connect_timeout_seconds: float = Field(default=15.0, gt=0, le=60)
+    database_call_timeout_ms: int = Field(default=30_000, ge=1_000, le=300_000)
+    login_max_failures: int = Field(default=10, ge=1, le=100)
+    login_failure_window_seconds: int = Field(default=900, ge=60, le=86_400)
     collector_identity_interval_seconds: int = Field(default=30, ge=5, le=3600)
     collector_sessions_interval_seconds: int = Field(default=15, ge=5, le=3600)
     collector_workload_interval_seconds: int = Field(default=20, ge=5, le=3600)

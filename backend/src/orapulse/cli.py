@@ -65,6 +65,9 @@ def run_collector() -> None:
 
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
+    # Windows service/console supervisors deliver CTRL_BREAK rather than SIGTERM.
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, request_stop)
 
     engine = create_central_engine(settings)
     manager = TargetConnectionManager(

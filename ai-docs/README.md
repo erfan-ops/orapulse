@@ -1,66 +1,66 @@
 # OraPulse AI Maintainer Guide
 
-This tree contains instructions for future coding agents; operator/setup documentation belongs in [`../docs/README.md`](../docs/README.md).
+This tree is context for future coding agents. Operator and architecture documentation belongs in
+[`../docs/README.md`](../docs/README.md). These notes are factual summaries of the current
+repository; always inspect the code, tests, migrations, and current plan before editing.
 
-## Start here
+## Mandatory reading order
 
-1. Read [`../docs/implementation-plan.md`](../docs/implementation-plan.md) for the inspected baseline, phased plan, data/API/collector design, risks, and acceptance checks.
-2. Read [`../docs/architecture-decisions.md`](../docs/architecture-decisions.md) for design decisions and open compatibility questions.
-3. Read [`../orapulse-agent-prompt/MASTER_PROMPT.md`](../orapulse-agent-prompt/MASTER_PROMPT.md), then the applicable phase file immediately before work: `../orapulse-agent-prompt/steps/01-foundation-and-tooling.md` through `09-documentation-and-handoff.md`.
-4. Inspect the actual source files, tests, config, migration history, and current plan checklist before editing. These notes are planning context, not a substitute for reading code that exists now.
+1. [`../docs/implementation-plan.md`](../docs/implementation-plan.md) — baseline, phased scope, latest
+   verified results, risks, and pass/skip status.
+2. [`architecture-invariants.md`](architecture-invariants.md) — non-negotiable design rules.
+3. [`project-map.md`](project-map.md) — repository layout and entrypoints.
+4. [`security-boundaries.md`](security-boundaries.md) — secret/auth/read-only rules.
+5. [`change-workflow.md`](change-workflow.md) — how to make a safe change.
+6. The applicable phase file in [`../orapulse-agent-prompt/steps/`](../orapulse-agent-prompt/steps/),
+   read in full immediately before that phase's work.
+7. For the subsystem you are touching: [`database-and-migrations.md`](database-and-migrations.md),
+   [`oracle-collector.md`](oracle-collector.md), or [`frontend-patterns.md`](frontend-patterns.md).
+8. [`testing-and-commands.md`](testing-and-commands.md) — exact commands and the test map.
 
-## Non-negotiable invariants
+`../orapulse-agent-prompt/` is Git-ignored and contains supplied local-only material. Do not copy
+its credential-bearing values anywhere.
 
-- Do not commit or document supplied secrets. Keep real credentials in a local ignored secret source; `.env.example` has placeholders only. Never expose passwords, connection URLs, encryption keys, tokens, binds, raw secrets, or unsafe Oracle errors in responses/logs/frontend.
-- Keep application-owned state in the central Oracle schema and use SQLAlchemy/Alembic. Migrate with the `orapulse` schema identity only, never SYS; do not silently grant privileges or fall back to another database.
-- Keep API and collector as separate entrypoints (`orapulse-api`, `orapulse-collector`). The API must not start a collector per web worker. Bound target pools, concurrency, retries, query duration, row counts, pagination and history windows. The collector lease prevents duplicate active ownership; an unavailable target must not block others.
-- Monitored Oracle targets are read-only: no DDL/DML, grants, session kills, or arbitrary user SQL. Keep view-specific SQL parameter-bound in the Oracle adapter/collector layer. No default AWR/ASH or Diagnostics/Tuning Pack dependency. Do not claim RAC until implemented/tested.
-- Report unsupported metrics/capabilities as unavailable, not fabricated zeroes or success. Derive cumulative counter rates from valid deltas and reset baselines on restart/decrease. SQL/session diagnostics are row-limited and exclude SQL text/binds by default; top-SQL samples store SQL IDs, plan hashes, and numeric counters, and include bounded text only under the explicit `ORAPULSE_COLLECTOR_SQL_TEXT_ENABLED` opt-in. Production dashboards must use persisted API data.
-- Persist only plain Oracle `TIMESTAMP` / SQLAlchemy `sa.TIMESTAMP(timezone=False)` for timestamps. Store explicit UTC-naive values and attach UTC at boundaries; never use `datetime.utcnow()`.
-- Keep typed API DTOs separate from ORM models, thin routes, explicit authorization, structured redacted logs, bounded queries, and documented capability/metric semantics.
-- Read the exact phase instructions before starting a phase. Update and check the plan only after real verification; record failed and skipped checks honestly.
+## Context files
 
-## Current repository state
+| File | Use |
+|---|---|
+| [`project-map.md`](project-map.md) | Repository layout, entrypoints, module/step maps. |
+| [`architecture-invariants.md`](architecture-invariants.md) | Process separation, layering, data flow, bounds, timestamps. |
+| [`coding-conventions.md`](coding-conventions.md) | Python/TypeScript style, naming, error handling, comments. |
+| [`database-and-migrations.md`](database-and-migrations.md) | SQLAlchemy/Alembic workflow and plain-TIMESTAMP rule. |
+| [`oracle-collector.md`](oracle-collector.md) | Connection manager, SYSDBA, query isolation, deltas, capabilities. |
+| [`frontend-patterns.md`](frontend-patterns.md) | API client, TanStack Query, charts, components, tokens. |
+| [`testing-and-commands.md`](testing-and-commands.md) | Exact setup/lint/test/build/migration/run commands. |
+| [`security-boundaries.md`](security-boundaries.md) | Secrets, auth, roles, no arbitrary SQL, read-only. |
+| [`known-limitations.md`](known-limitations.md) | Real limitations and unverified scope. |
+| [`change-workflow.md`](change-workflow.md) | Safe-change checklist and reporting rules. |
 
-Initial inspection found only `orapulse-agent-prompt/` and no application source, existing tests/manifests or Git metadata. The foundation and security phases added backend/frontend scaffolding and tests; inspect current files before changes. `backend/` uses uv, synchronous FastAPI/SQLAlchemy, a separate standalone collector entrypoint, authenticated Admin/Viewer sessions, encrypted target credentials, an Admin-only target registry, and a bounded read-only target connection manager. Step 3 adds fixed Oracle metric queries and normalization (`oracle/metrics.py`, `oracle/collector.py`), safe capability/error states, reset-aware rates (`oracle/deltas.py`), collection models/migration `0002_metric_collection`, persistence and scheduling (`worker/`), and the `orapulse-collector` CLI. Step 4 adds the scalar metric-history API and explicit bounded retention using `api/metrics.py`, `schemas/metrics.py`, `services/metrics.py`, `repositories/metrics.py`, and migration `0003_history_retention`; these paths are covered offline with SQLite and offline Oracle DDL compilation only. The operator previously reported applying the Phase 2 migration; this environment did not verify the live revision/schema, apply `0002_metric_collection` or `0003_history_retention`, or contact Oracle. Step 6 adds the Admin-only persisted fleet overview (`api/overview.py`, `repositories/overview.py`, `services/overview.py`, `schemas/overview.py`), bounded persisted diagnostics (`api/diagnostics.py`, `repositories/diagnostics.py`, `services/diagnostics.py`, `schemas/diagnostics.py`), and the frontend history dashboard/overview contract; see the Step 6 map below. Step 07 adds the collector-evaluated alert lifecycle (`worker/alerts.py`, `services/alerts.py`, `repositories/alerts.py`, `api/alerts.py`, models/migration `0004_alerts`), optional plan-hash/SQL-text detail (migration `0005_top_sql_details`), and the alerts/overview/diagnostic frontend flows; see the Step 07 map below. `frontend/` uses React/TypeScript/Vite, a typed client for health, Admin target registry, bounded metric history, overview, alerts, and diagnostic snapshots, TanStack Query, React Router, ECharts and an accessible status-first shell. Planning deliverables are [`../docs/implementation-plan.md`](../docs/implementation-plan.md) and [`../docs/architecture-decisions.md`](../docs/architecture-decisions.md).
+## Current state (2026-11-09)
 
-## Step 3 maintainer map and checks
+Steps 1–09 are complete. The backend is a synchronous FastAPI + SQLAlchemy application with a
+separate lease-held collector. The frontend is React/TypeScript/Vite with TanStack Query, React
+Router, and ECharts. The central Oracle schema is at revision `0005_top_sql_details` in the verified
+environment, all 21 live timestamp columns are plain `TIMESTAMP(6)`, supplied targets passed
+read-only checks, a 12-target collector smoke run succeeded, and a failing probe did not block
+healthy targets. No migration was applied by that verification. Alerts/diagnostics visual review and
+production TLS/restore drills remain open.
 
-- Query/catalog and normalization: `backend/src/orapulse/oracle/metrics.py`; query execution/result boundaries: `oracle/collector.py`; safe categories: `oracle/errors.py`; delta validity: `oracle/deltas.py`; read-only engine enforcement: `oracle/connections.py`.
-- Collection lifecycle and storage: `backend/src/orapulse/worker/service.py`, `worker/repository.py`, and `worker/scheduler.py`; persistence entities: `backend/src/orapulse/models/collection.py`; DDL: `backend/alembic/versions/0002_metric_collection.py`; separate entrypoint: `backend/src/orapulse/cli.py`.
-- Offline behavior coverage: `backend/tests/test_oracle_collection.py`, `test_oracle_metrics.py`, `test_worker_collection.py`, and `test_migrations.py`. Tests use fake adapters, SQLite, or offline Oracle-dialect Alembic compilation; they must not attempt target or central Oracle network access.
+Recent commits in this repository may not include the current working-tree changes. Check
+`git status`/`git diff` before assuming a feature is committed.
 
-## Step 5 frontend foundation maintainer map
+## Non-negotiable warnings
 
-- Shell/routes, auth expiry, theme, Admin-only database scope, and selected/comparison scope state: `frontend/src/app/App.tsx`; authentication lifecycle/redirect safety: `frontend/src/features/auth/AuthProvider.tsx`, `useAuthenticationExpiry.ts`, `redirect.ts`, and `RequireRole.tsx`.
-- Typed browser API, including bounded history request DTOs: `frontend/src/api/client.ts`; history/overview contract tests: `frontend/src/api/metricHistory.test.ts`, `frontend/src/features/metrics/metricHistory.test.ts`, `frontend/src/pages/OverviewPage.test.tsx`. Dashboard views must consume persisted API values only.
-- Shared accessible components: `frontend/src/components/` (status/freshness, metrics, charts, table/sort/paging, database/severity state, time ranges, confirmation). Their tests are in `components.test.tsx`; retain missing/null values and explicit unavailable/stale/error states rather than synthesizing metrics.
-- Guarded `localStorage` is used only for non-sensitive theme preference (`features/theme/ThemeProvider.tsx`). Never add session credentials, CSRF/application tokens, Oracle passwords or decrypted secrets to browser storage.
-- Current routes are Overview (`/`), sign-in (`/sign-in`), authenticated alerts (`/alerts`), Admin-only database registry (`/databases`), and the authenticated database dashboard (`/databases/:databaseId`). Unimplemented pages must stay absent rather than be represented by placeholders. The overview now exposes persisted per-group collection freshness, safe failure categories, and a persisted alert summary, but not collector-process health; keep that boundary explicit.
-- Step 5 local verification (2026-11-01, including a regression assertion that collector status renders as unavailable because the API does not expose it): `npm --prefix frontend run test` — 11 files / 28 tests passed; `npm --prefix frontend run typecheck` passed; `npm --prefix frontend run lint` passed with two Fast Refresh export warnings; `npm --prefix frontend run build` passed. `git diff --check` passed with an LF-to-CRLF conversion notice for `frontend/src/app/App.tsx`. Re-run all four after frontend changes and record outcomes in `../docs/implementation-plan.md`.
+- Never expose or document real credentials, connection URLs, keys, tokens, binds, or raw Oracle
+  errors. Secret scanning is expected before handoff.
+- Never add an arbitrary-SQL endpoint, target DDL/DML, grants, or session kills.
+- Do not apply a migration or connect to Oracle without explicit authorization and a reviewed plan.
+- Do not claim a check passed if it was not run; record concrete skips.
 
-## Step 4 history and retention maintainer map
+## Related operator docs
 
-- Public query/response contracts and fixed-catalog validation: `backend/src/orapulse/schemas/metrics.py`; API authentication, role and CSRF boundaries: `backend/src/orapulse/api/metrics.py`.
-- UTC-naive persistence/API timestamp conversion: `backend/src/orapulse/core/time.py`; bounded timestamp/key/cursor repository filtering and ordered cleanup batches: `backend/src/orapulse/repositories/metrics.py`; page handling, null-preserving bucket extrema and retention coordination: `backend/src/orapulse/services/metrics.py`.
-- Retention settings: `backend/src/orapulse/core/config.py`; index models: `backend/src/orapulse/models/collection.py`; DDL revision `backend/alembic/versions/0003_history_retention.py`. Revision `0002_metric_collection` already owns `ix_op_metric_samples_run`; do not create or drop it again in 0003.
-- Offline history/API/cleanup coverage: `backend/tests/test_metric_history.py`; Oracle DDL, revision and type assertions: `backend/tests/test_migrations.py`. History pages select raw observations in stable reverse timestamp/ID order and serialize each page chronologically. Positive-interval extrema/null preservation apply to the complete matching result only when it fits one page. If more rows remain, the service rejects downsampling rather than returning misleading page-local extrema; callers may narrow the range, increase the limit within its maximum, or use `interval=0` cursor pagination.
-- Do not apply `0002`/`0003` or connect to Oracle without explicit operator authorization, and never infer live migration state from offline tests. On 2026-11-03 the operator supplied local central/target credentials; the authorized read-only run and visual review are recorded in `../STEP_06_PROGRESS.md`. Re-run the Step 4 checks in `../docs/metrics.md` and update `../docs/implementation-plan.md` only with outcomes actually verified.
-- From `backend`, verify with `uv run --no-sync ruff check .`, `uv run --no-sync ruff format --check .`, `uv run --no-sync ty check src tests`, and `uv run --no-sync pytest`; use `uv lock --offline --check` for the lock. Running Alembic with `--sql` compiles offline; omitting `--sql` applies a migration and requires explicit operational authorization and prior review.
-- Read [`../docs/metrics.md`](../docs/metrics.md) and [`../docs/data-model.md`](../docs/data-model.md) before changing collector semantics or storage. Report live Oracle view/privilege behavior as unverified unless an authorized integration test was actually run.
-
-## Step 6 dashboard, overview and diagnostics maintainer map
-
-- History dashboard: `frontend/src/features/metrics/DatabaseDashboardPage.tsx` (window/limit handling, cadence-derived freshness), `metricHistory.ts` (cursor merge, five-page/10,000-sample cap, stable non-cycling color slots), `useMetricHistory.ts`, `OperationalInsights.tsx` (per-dimension freshness and inferred gap markers), `RankedMetricChart.tsx`, `MetricHistoryChart.tsx`, and `chartOptions.ts` (palette, units, local-time axes). Missing samples are stale, never zero; gap markers are inferred, not persisted events. Sparse series (two points or fewer) keep visible markers, and a lone observation is centred in a padded time window so it cannot render as an empty, unreadable axis.
-- Overview: `backend/src/orapulse/api/overview.py` → `services/overview.py` (`_group_status`, `_target_status`, cadence threshold `2 × interval + ceil(jitter) + 5`) → `repositories/overview.py`; contract in `schemas/overview.py`. Frontend validation lives in `frontend/src/api/overview.ts`, with `features/overview/useOverview.ts`, `OverviewTargetsTable.tsx`, and `pages/OverviewPage.tsx`. Status counts cover only the included 64-target enabled cohort; `registered_targets` includes disabled rows; a healthy group must never mask a failing group.
-- Diagnostics: `backend/src/orapulse/api/diagnostics.py` (Admin-only, registered-target `404`), `services/diagnostics.py`, `repositories/diagnostics.py`; the top-SQL continuation token is encoded/validated in `schemas/diagnostics.py`. Continuations must stay pinned to the original run and sort field; `blocking_pairs` are derived only inside the bounded snapshot, and SQL text appears only when the collector captured it. These routes must not contact Oracle.
-- Offline coverage: `backend/tests/test_overview_api.py`, `backend/tests/test_diagnostics_api.py`, `backend/tests/test_metric_history.py`; `frontend/src/features/metrics/*.test.ts(x)`, `frontend/src/pages/OverviewPage.test.tsx`, and `frontend/src/api/client.test.ts`. Run the backend and frontend checks listed in [`../docs/implementation-plan.md`](../docs/implementation-plan.md); do not apply migrations, install packages, or claim live Oracle/visual verification that did not happen.
-
-## Step 07 alerts, sessions and SQL insights maintainer map
-
-- Alert rules and evaluation: `backend/src/orapulse/worker/alerts.py` (collector-side evaluator over persisted state), `services/alerts.py` (lifecycle, dedup, cooldown, hysteresis, acknowledgement, bounded reads), `repositories/alerts.py`, `api/alerts.py` (any authenticated role may list/detail; Admin + CSRF for ack and per-target rule writes), models in `models/alerts.py`, and migration `backend/alembic/versions/0004_alerts.py`.
-- Evaluation runs only in the lease-holding collector process on `ORAPULSE_COLLECTOR_ALERT_INTERVAL_SECONDS`; the API never starts an evaluator. One row exists per `(target, rule, dimension)` fingerprint, active evaluations update `last_occurred_at`, and events are appended only for `opened`, `escalated`, `resolved`, `reopened`, and `acknowledged`. Never add a remediation path: no session kill, SQL cancellation, DDL/DML, or target write.
-- Alert settings: `core/config.py` (`alert_*`, `collector_alert_interval_seconds`, retention). Fixed rules are `target_unreachable`, `collection_stale`, `tablespace_usage`, `session_utilization`, `host_cpu`, and `blocking_session`; only enablement/thresholds are overridable per target in `op_target_alert_rules`.
-- Sessions/diagnostics: `services/diagnostics.py` builds `blocking_pairs` and the root SID from rows inside the same bounded snapshot and reports the latest persisted `capability_status`/`capability_error` for `sessions.diagnostics` and `top_sql.top_sql`; `repositories/diagnostics.py` reads run-pinned rows and that capability state. Serial numbers are not collected. Top-SQL rows include `plan_hash_value`; `sql_text` is null unless `ORAPULSE_COLLECTOR_SQL_TEXT_ENABLED` is true, and even then it is target-bounded by `SUBSTR(..., 1, 1000)` and truncated to `collector_sql_text_max_chars` before storage. The frontend must show a missing/denied capability as unavailable rather than as an empty successful result.
-- Frontend: `frontend/src/features/alerts/AlertsPage.tsx` (filters, bounded server pagination, detail/history, Admin acknowledgement, Admin per-target rule editor) and `AlertSummaryCard.tsx` (overview, every authenticated user); `features/metrics/OperationalInsights.tsx` (pinned session pages, blocker table, top-SQL detail with escaped text); route/nav in `app/App.tsx`; styles in `styles/global.css`. Never render SQL text with `dangerouslySetInnerHTML`; React text escaping is required.
-- Offline coverage: `backend/tests/test_alerts.py`, `test_diagnostics_api.py`, `test_oracle_collection.py`, `test_worker_collection.py`, `test_migrations.py`; `frontend/src/features/alerts/AlertsPage.test.tsx`, `features/metrics/DatabaseDashboardPage.test.tsx` (escaped SQL text, blocker relationships, capability notice), `app/navigation.test.tsx`. These are SQLite/offline checks; no migration application or live Oracle verification is implied.
+[`../docs/architecture/overview.md`](../docs/architecture/overview.md),
+[`../docs/operations/setup.md`](../docs/operations/setup.md),
+[`../docs/oracle/privileges.md`](../docs/oracle/privileges.md),
+[`../docs/api/README.md`](../docs/api/README.md),
+[`../docs/security.md`](../docs/security.md).

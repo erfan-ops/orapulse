@@ -1,5 +1,5 @@
 import { Activity, ArrowUpRight, BellRing, ChevronDown, Database, LogOut, Moon, Shield, Sun, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { DataFreshness } from '../components/DataFreshness'
@@ -12,9 +12,11 @@ import { useApiLiveness, useApiReadiness } from '../features/overview/useHealth'
 import { useTheme } from '../features/theme/ThemeProvider'
 import { OverviewPage } from '../pages/OverviewPage'
 import { SignInPage } from '../pages/SignInPage'
-import { TargetsPage } from '../features/targets/TargetsPage'
-import { DatabaseDashboardPage } from '../features/metrics/DatabaseDashboardPage'
-import { AlertsPage } from '../features/alerts/AlertsPage'
+
+// Route-level splitting keeps ECharts and Admin forms out of the initial overview bundle.
+const TargetsPage = lazy(() => import('../features/targets/TargetsPage').then((module) => ({ default: module.TargetsPage })))
+const DatabaseDashboardPage = lazy(() => import('../features/metrics/DatabaseDashboardPage').then((module) => ({ default: module.DatabaseDashboardPage })))
+const AlertsPage = lazy(() => import('../features/alerts/AlertsPage').then((module) => ({ default: module.AlertsPage })))
 
 function HealthDot() {
   const liveness = useApiLiveness()
@@ -205,14 +207,16 @@ function Shell() {
         </header>
 
         <div className="page-container">
-          <Routes>
-            <Route path="/sign-in" element={auth.loading ? <SessionCheck /> : auth.user ? <SignInSuccessRedirect /> : <SignInPage />} />
-            <Route path="/" element={auth.loading ? <SessionCheck /> : auth.user ? <OverviewPage onRefresh={refresh} canManageDatabases={auth.user.role === 'admin'} /> : <SignInRedirect />} />
-            <Route path="/databases" element={<RequireRole role="admin"><TargetsPage /></RequireRole>} />
-            <Route path="/alerts" element={auth.loading ? <SessionCheck /> : auth.user ? <AlertsPage /> : <SignInRedirect />} />
-            <Route path="/databases/:databaseId" element={auth.loading ? <SessionCheck /> : auth.user ? <DatabaseDashboardPage comparisonIds={comparisonIds} onDatabaseSelect={handleDashboardDatabaseSelect} /> : <SignInRedirect />} />
-            <Route path="*" element={<div className="not-found"><h1>Page not found.</h1><Link to="/">Back to overview <ArrowUpRight size={15} /></Link></div>} />
-          </Routes>
+          <Suspense fallback={<SessionCheck />}>
+            <Routes>
+              <Route path="/sign-in" element={auth.loading ? <SessionCheck /> : auth.user ? <SignInSuccessRedirect /> : <SignInPage />} />
+              <Route path="/" element={auth.loading ? <SessionCheck /> : auth.user ? <OverviewPage onRefresh={refresh} canManageDatabases={auth.user.role === 'admin'} /> : <SignInRedirect />} />
+              <Route path="/databases" element={<RequireRole role="admin"><TargetsPage /></RequireRole>} />
+              <Route path="/alerts" element={auth.loading ? <SessionCheck /> : auth.user ? <AlertsPage /> : <SignInRedirect />} />
+              <Route path="/databases/:databaseId" element={auth.loading ? <SessionCheck /> : auth.user ? <DatabaseDashboardPage comparisonIds={comparisonIds} onDatabaseSelect={handleDashboardDatabaseSelect} /> : <SignInRedirect />} />
+              <Route path="*" element={<div className="not-found"><h1>Page not found.</h1><Link to="/">Back to overview <ArrowUpRight size={15} /></Link></div>} />
+            </Routes>
+          </Suspense>
           <footer className="page-footer"><span>ORAPULSE · ORACLE OBSERVABILITY</span><span>Live target connectivity and collector-worker status are not exposed by this API.</span></footer>
         </div>
       </main>

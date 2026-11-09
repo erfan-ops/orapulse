@@ -59,11 +59,11 @@ Out of scope:
 
 | Assumption | Detail |
 |---|---|
-| Target version | Oracle Database 19c is the stated target (`docs/README.md`, live run of 2026-11-03). The SQL requires Oracle 12c or later because it uses `FETCH FIRST n ROWS ONLY`. |
+| Target version | Oracle Database 19c is the stated target (`docs/README.md`; live checks on 2026-11-03 and 2026-11-09). The SQL requires Oracle 12c or later because it uses `FETCH FIRST n ROWS ONLY`. |
 | Topology | Single-instance, non-RAC. OraPulse has no `GV$` queries, no `INST_ID` column selection, and no cross-instance aggregation. |
 | Container model | CDB/PDB behaviour is **not** addressed by any query: no statement filters or projects `CON_ID`, and the identity query does not report `CDB$ROOT`/PDB containment. Behaviour when the target service resolves to a PDB is listed as unverified in section 7.3. |
-| Privilege model | The target account is granted read access to the specific `V_$` and `DBA_` objects listed in `docs/oracle-privileges.md`. OraPulse never issues DDL, DML, grants, or `ALTER SESSION` against a target. |
-| Drivers | SQLAlchemy 2.x over python-oracledb; connection creation is bounded (5 s TCP connect timeout, 10 s per-call timeout, `stmtcachesize=0`, `NullPool`). |
+| Privilege model | The target account is granted read access to the specific `V_$` and `DBA_` objects listed in `docs/oracle/privileges.md`. OraPulse never issues DDL, DML, grants, or `ALTER SESSION` against a target. |
+| Drivers | SQLAlchemy 2.x over python-oracledb; connection creation is bounded (30 s TCP connect timeout, 60 s per-call timeout, `stmtcachesize=0`, `NullPool`). |
 | History | Oracle-side history (AWR/ASH) is never read. All historical analysis in OraPulse is computed from OraPulse's own persisted samples, which begin the moment collection begins and are retained per `ORAPULSE_METRICS_RETENTION_DAYS` (default 90). |
 | Time | Samples are stamped UTC-naive and stored in plain Oracle `TIMESTAMP` columns. |
 
@@ -77,7 +77,7 @@ OraPulse runs two independent entrypoints:
 
 | Process | Entrypoint | Talks to monitored targets? |
 |---|---|---|
-| API | `orapulse-api` (FastAPI, synchronous SQLAlchemy) | No. It serves persisted state only. |
+| API | `orapulse-api` (FastAPI, synchronous SQLAlchemy) | Only for the explicit Admin connection test (fixed read-only identity); otherwise persisted state only. |
 | Collector | `orapulse-collector` (standalone worker) | Yes — this is the only process that opens target connections. |
 
 The API never starts a collector per web worker, and target credentials are only decrypted inside
@@ -90,14 +90,14 @@ returned by the API.
    encrypted password, and an `AuthenticationMode` (`password`, or `sysdba` which is restricted to
    the explicit `SYS` user and to `environment=development`).
 2. `TargetConnectionManager._create_engine` builds a SQLAlchemy engine with `NullPool`,
-   `pool_pre_ping=True`, `hide_parameters=True`, a 5 s TCP connect timeout, and a 10 s
+   `pool_pre_ping=True`, `hide_parameters=True`, a 30 s TCP connect timeout, and a 60 s
    `call_timeout` set on the raw python-oracledb connection. `stmtcachesize=0` disables statement
    caching because each statement is executed at most a few times per minute.
 3. On every SQLAlchemy `begin` event the manager executes `SET TRANSACTION READ ONLY` on a raw
    DBAPI cursor (AUX-001). Any attempt to write in that transaction fails with `ORA-01456`.
 4. Capacity is bounded three ways: at most 64 registered target engines, 1 concurrent collection per
    target (`_MAX_PER_TARGET`), and 16 concurrent target connections per process (`_MAX_GLOBAL`).
-   Acquiring a slot is bounded by the 5 s connect timeout; failure raises `TimeoutError` rather than
+   Acquiring a slot is bounded by the 30 s connect timeout; failure raises `TimeoutError` rather than
    queueing indefinitely.
 5. A target whose configuration changes gets a new engine; the old engine is disposed only after its
    active lease count reaches zero.
@@ -2153,7 +2153,7 @@ this session:
 - `V$` in SQL is a synonym for the underlying `V_$` view; grants are on the `V_$` object (or via
   `SELECT_CATALOG_ROLE`, which covers the dynamic performance views and most `DBA_` catalog views).
   The project's practice is explicit, least-privilege grants documented in
-  `docs/oracle-privileges.md`; OraPulse never issues a grant.
+  `docs/oracle/privileges.md`; OraPulse never issues a grant.
 - A missing grant surfaces as `ORA-00942` or `ORA-01031`, classified as `view_unavailable` or
   `insufficient_privileges`. Because each part is isolated, only that capability degrades; the
   group's other parts still produce samples and the run is marked `partial`.
@@ -2306,25 +2306,22 @@ with the trade-offs visible.
 - Consider selecting `NUM_CPUS` alongside the two CPU rows — one extra row from a view already read
   unlocks per-core normalisation.
 
-### 8.6 Documentation drift (verified against source)
+### 8.6 Documentation drift (reconciled 2026-11-09)
 
-| Topic | `docs/metrics.md` / `docs/target-collection-queries.sql` state | Source (`core/config.py`, `oracle/*.py`) |
-|---|---|---|
-| Global target-connection limit | 8 | `_MAX_GLOBAL = 16` |
-| `collector_concurrency` | 4 (range 1–8) | 12 (range 1–16) |
-| `collector_max_rows` | 50 | 100 (1–200) |
-| `collector_sql_max_rows` | 20 | 50 (1–100) |
-| `collector_sql_text_max_chars` | 200 | 1000 (50–1000) |
-| `CURRENT_UTILIZATION` type | described as "numeric text" | `NUMBER`; `LIMIT_VALUE` is the character column (`UNLIMITED` possible) |
-| Tablespace capacity semantics | not stated | `TABLESPACE_SIZE` is the maximum possible size; the view covers permanent, temporary and undo tablespaces |
-| Row-bound overflow protection | implied to detect truncation | cannot fire for bounded statements (8.4 #1) |
+The earlier prose/code drift for the global target-connection limit (now 16), `collector_concurrency`
+(12, range 1–16), `collector_max_rows` (100, range 1–200), `collector_sql_max_rows` (50, range
+1–100), and `collector_sql_text_max_chars` (1000, range 50–1000) has been corrected in
+`monitoring-metrics.md` and `target-collection-queries.sql`. The following semantic notes remain
+useful for review:
 
-The source values are authoritative; this table exists so that the prose documentation can be
-corrected deliberately. At the time of writing, several of the source values above come from an
-uncommitted working-tree change that raised the committed defaults (concurrency 6 → 12 with bounds
-1–8 → 1–16, `max_rows` 50 → 100, `sql_max_rows` 20 → 50, `sql_text_max_chars` 200 → 1000,
-`_MAX_GLOBAL` 8 → 16). The drift may therefore partly resolve itself when that change is committed
-and the prose documentation is updated to match.
+| Topic | Note |
+|---|---|
+| `CURRENT_UTILIZATION` type | `CURRENT_UTILIZATION` is `NUMBER`; `LIMIT_VALUE` is the character column and may be `UNLIMITED`. |
+| Tablespace capacity semantics | `TABLESPACE_SIZE` is the maximum possible size; the view covers permanent, temporary, and undo tablespaces. |
+| Row-bound overflow protection | The `limit + 1` overflow guard cannot fire for SQL that already applies `FETCH FIRST :row_limit`; it remains a defensive check for queries without an SQL bound. |
+| Waits row bind | The waits statement uses an internal constant rather than the standard `:row_limit` bind; document this if changing row-limit behavior. |
+
+The source values are authoritative. Update this note only after re-verifying the source and prose.
 
 ---
 
@@ -2384,10 +2381,10 @@ describes; treat them as pointers, not as stable anchors.
 
 | File | Use |
 |---|---|
-| `docs/metrics.md` | Metric semantics, cadences, units, alert rules, capability behaviour (with the drift noted in 8.6). |
-| `docs/oracle-privileges.md` | Fixed source views per capability; grant policy. |
-| `docs/target-collection-queries.sql` | Operator-facing statement listing and grant checks. |
-| `docs/data-model.md` | Storage model and indexes. |
+| `docs/oracle/monitoring-metrics.md` | Metric semantics, cadences, units, alert rules, capability behaviour (with the drift noted in 8.6). |
+| `docs/oracle/privileges.md` | Fixed source views per capability; grant policy. |
+| `docs/oracle/target-collection-queries.sql` | Operator-facing statement listing and grant checks. |
+| `docs/architecture/data-model.md` | Storage model and indexes. |
 | `docs/README.md`, `ai-docs/README.md` | Current status, invariants, maintainer maps. |
 | `docs/architecture-decisions.md`, `docs/implementation-plan.md` | Decisions (ADRs) and verified checks. |
 
@@ -2424,8 +2421,8 @@ unverified or potential.
 - python-oracledb documentation — connection `call_timeout`, `tcp_connect_timeout`, thin vs thick
   mode, `AUTH_MODE_SYSDBA`.
 - SQLAlchemy 2.x documentation — `create_engine`, `NullPool`, connection events (`begin`).
-- Project: `docs/metrics.md`, `docs/oracle-privileges.md`, `docs/target-collection-queries.sql`,
-  `docs/data-model.md`, `docs/architecture-decisions.md`, `docs/implementation-plan.md`.
+- Project: `docs/oracle/monitoring-metrics.md`, `docs/oracle/privileges.md`, `docs/oracle/target-collection-queries.sql`,
+  `docs/architecture/data-model.md`, `docs/architecture-decisions.md`, `docs/implementation-plan.md`.
 
 ### 10.3 Verification status
 

@@ -9,12 +9,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from orapulse.api.dependencies import get_db
 from orapulse.core.config import Settings
-from orapulse.core.passwords import hash_password, verify_password
+from orapulse.core.passwords import hash_password, password_needs_rehash, verify_password
+from orapulse.core.rate_limit import LoginThrottle
 from orapulse.models.session import AuthSession
 from orapulse.models.user import User, UserRole
 from orapulse.schemas.auth import AuthenticatedUser, LoginRequest
@@ -43,6 +44,14 @@ def _dummy_password_hash() -> str:
 
 def _settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
+
+
+def _login_throttle(request: Request) -> LoginThrottle:
+    return cast(LoginThrottle, request.app.state.login_throttle)
+
+
+def _client_host(request: Request) -> str | None:
+    return request.client.host if request.client is not None else None
 
 
 def bootstrap_admin(session: Session, settings: Settings) -> None:
@@ -172,12 +181,22 @@ def login(
     """Authenticate an existing user and issue an opaque HttpOnly cookie."""
 
     settings = _settings(request)
+    throttle = _login_throttle(request)
+    client_host = _client_host(request)
+    retry_after = throttle.retry_after(client_host, payload.username)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed sign-in attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
     user = session.scalar(
         select(User).where(User.username == payload.username, User.active == True)  # noqa: E712
     )
     password = payload.password.get_secret_value()
     if user is None:
         verify_password(password, _DUMMY_PASSWORD_HASH)
+        throttle.record_failure(client_host, payload.username)
         request.app.state.logger.warning(
             "Authentication attempt failed", reason="invalid_credentials"
         )
@@ -185,6 +204,7 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password"
         )
     if not verify_password(password, user.password_hash):
+        throttle.record_failure(client_host, payload.username)
         request.app.state.logger.warning(
             "Authentication attempt failed", reason="invalid_credentials"
         )
@@ -195,15 +215,26 @@ def login(
     token = secrets.token_urlsafe(_SESSION_BYTES)
     csrf_token = secrets.token_urlsafe(_CSRF_BYTES)
     now = datetime.now(UTC)
+    now_naive = _utc_naive(now)
+    # Drop this user's expired server-side sessions; the indexed expiry column bounds the scan.
+    session.execute(
+        delete(AuthSession).where(
+            AuthSession.user_id == user.id,
+            AuthSession.expires_at <= now_naive,
+        )
+    )
+    if password_needs_rehash(user.password_hash) and 12 <= len(password) <= 1024:
+        user.password_hash = hash_password(password)
     auth_session = AuthSession(
         user_id=user.id,
         token_hash=_sha256(token),
         csrf_hash=_sha256(csrf_token),
-        created_at=_utc_naive(now),
+        created_at=now_naive,
         expires_at=_utc_naive(now + timedelta(seconds=settings.session_ttl_seconds)),
     )
     session.add(auth_session)
     session.commit()
+    throttle.record_success(client_host, payload.username)
     response.set_cookie(
         SESSION_COOKIE_NAME,
         token,

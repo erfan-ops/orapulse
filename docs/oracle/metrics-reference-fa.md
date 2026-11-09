@@ -39,11 +39,11 @@ OraPulse یک برنامه فقط‌خواندنی برای پایش ناوگا�
 
 | فرض | جزئیات |
 |---|---|
-| نسخه هدف | Oracle Database 19c به‌عنوان هدف اعلام شده است (`docs/README.md`، اجرای زنده در 2026-11-03). SQL به Oracle 12c یا جدیدتر نیاز دارد، زیرا از `FETCH FIRST n ROWS ONLY` استفاده می‌کند. |
+| نسخه هدف | Oracle Database 19c به‌عنوان هدف اعلام شده است (`docs/README.md`، بررسی‌های زنده در 2026-11-03 و 2026-11-09). SQL به Oracle 12c یا جدیدتر نیاز دارد، زیرا از `FETCH FIRST n ROWS ONLY` استفاده می‌کند. |
 | توپولوژی | تک‌نمونه‌ای و غیر-RAC. OraPulse هیچ پرس‌وجوی `GV$`، انتخاب ستون `INST_ID` یا تجمیع بین‌نمونه‌ای ندارد. |
 | مدل container | رفتار CDB/PDB در هیچ پرس‌وجویی **بررسی نمی‌شود**: هیچ دستوری `CON_ID` را فیلتر یا برمی‌گزیند و پرس‌وجوی هویت نیز تعلق به `CDB$ROOT`/PDB را گزارش نمی‌کند. رفتار هدفی که سرویس آن به یک PDB می‌رسد، در بخش 7.3 تأییدنشده ذکر شده است. |
-| مدل privilege | به حساب هدف، دسترسی خواندن به اشیای مشخص `V_$` و `DBA_` که در `docs/oracle-privileges.md` آمده‌اند داده شده است. OraPulse هرگز در برابر هدف DDL، DML، grant یا `ALTER SESSION` اجرا نمی‌کند. |
-| درایورها | SQLAlchemy 2.x روی python-oracledb؛ ایجاد اتصال محدودشده است (مهلت اتصال TCP برابر 5 s، مهلت هر فراخوانی برابر 10 s، مقدار `stmtcachesize=0` و `NullPool`). |
+| مدل privilege | به حساب هدف، دسترسی خواندن به اشیای مشخص `V_$` و `DBA_` که در `docs/oracle/privileges.md` آمده‌اند داده شده است. OraPulse هرگز در برابر هدف DDL، DML، grant یا `ALTER SESSION` اجرا نمی‌کند. |
+| درایورها | SQLAlchemy 2.x روی python-oracledb؛ ایجاد اتصال محدودشده است (مهلت اتصال TCP برابر 30 s، مهلت هر فراخوانی برابر 60 s، مقدار `stmtcachesize=0` و `NullPool`). |
 | تاریخچه | تاریخچه سمت Oracle (AWR/ASH) هرگز خوانده نمی‌شود. همه تحلیل‌های تاریخی در OraPulse از نمونه‌های ذخیره‌شده خود OraPulse محاسبه می‌شوند؛ این نمونه‌ها از شروع جمع‌آوری آغاز می‌شوند و بر اساس `ORAPULSE_METRICS_RETENTION_DAYS` (پیش‌فرض 90) نگه‌داری می‌شوند. |
 | زمان | زمان نمونه‌ها به‌صورت UTC-naive برچسب‌گذاری و در ستون‌های ساده Oracle از نوع `TIMESTAMP` ذخیره می‌شود. |
 
@@ -57,7 +57,7 @@ OraPulse دو نقطه ورود مستقل دارد:
 
 | فرایند | نقطه ورود | با هدف‌های تحت نظارت ارتباط دارد؟ |
 |---|---|---|
-| API | `orapulse-api` (FastAPI، SQLAlchemy همگام) | خیر. فقط وضعیت ذخیره‌شده را ارائه می‌کند. |
+| API | `orapulse-api` (FastAPI، SQLAlchemy همگام) | فقط برای آزمون اتصال صریح Admin (پرس‌وجوی ثابت و فقط‌خواندنی هویت)؛ در غیر این صورت فقط وضعیت ذخیره‌شده. |
 | Collector | `orapulse-collector` (worker مستقل) | بله — تنها فرایندی است که اتصال به هدف‌ها را باز می‌کند. |
 
 API برای هر web worker یک collector راه‌اندازی نمی‌کند و اعتبارنامه‌های هدف فقط در مسیر collector/مدیر اتصال رمزگشایی می‌شوند. گذرواژه‌های هدف در حالت سکون با Fernet رمزگذاری شده‌اند و هرگز از API بازگردانده نمی‌شوند.
@@ -65,9 +65,9 @@ API برای هر web worker یک collector راه‌اندازی نمی‌کن�
 ### 2.2 برقراری اتصال و اعمال دسترسی فقط‌خواندنی
 
 1. `TargetConnection` (`oracle/connections.py`) میزبان، درگاه، نام سرویس، نام کاربری، گذرواژه رمزگذاری‌شده و یک `AuthenticationMode` را در خود دارد (`password` یا `sysdba` که به کاربر صریح `SYS` و `environment=development` محدود شده است).
-2. `TargetConnectionManager._create_engine` یک موتور SQLAlchemy با `NullPool`، `pool_pre_ping=True`، `hide_parameters=True`، مهلت اتصال TCP برابر 5 s و `call_timeout` برابر 10 s روی اتصال خام python-oracledb می‌سازد. مقدار `stmtcachesize=0` حافظه نهان دستورها را غیرفعال می‌کند، چون هر دستور حداکثر چند بار در دقیقه اجرا می‌شود.
+2. `TargetConnectionManager._create_engine` یک موتور SQLAlchemy با `NullPool`، `pool_pre_ping=True`، `hide_parameters=True`، مهلت اتصال TCP برابر 30 s و `call_timeout` برابر 60 s روی اتصال خام python-oracledb می‌سازد. مقدار `stmtcachesize=0` حافظه نهان دستورها را غیرفعال می‌کند، چون هر دستور حداکثر چند بار در دقیقه اجرا می‌شود.
 3. در هر رویداد `begin` مربوط به SQLAlchemy، مدیر اتصال با یک cursor خام DBAPI دستور `SET TRANSACTION READ ONLY` را اجرا می‌کند (AUX-001). هر تلاش برای نوشتن در آن تراکنش با `ORA-01456` شکست می‌خورد.
-4. ظرفیت از سه جهت محدود است: حداکثر 64 موتور هدف ثبت‌شده، 1 جمع‌آوری هم‌زمان برای هر هدف (`_MAX_PER_TARGET`) و 16 اتصال هم‌زمان به هدف برای هر فرایند (`_MAX_GLOBAL`). گرفتن یک slot با مهلت اتصال 5 s محدود می‌شود؛ در صورت شکست، به‌جای انتظار نامحدود `TimeoutError` صادر می‌شود.
+4. ظرفیت از سه جهت محدود است: حداکثر 64 موتور هدف ثبت‌شده، 1 جمع‌آوری هم‌زمان برای هر هدف (`_MAX_PER_TARGET`) و 16 اتصال هم‌زمان به هدف برای هر فرایند (`_MAX_GLOBAL`). گرفتن یک slot با مهلت اتصال 30 s محدود می‌شود؛ در صورت شکست، به‌جای انتظار نامحدود `TimeoutError` صادر می‌شود.
 5. اگر پیکربندی یک هدف تغییر کند، موتور جدیدی ساخته می‌شود؛ موتور قدیمی فقط پس از رسیدن شمارنده leaseهای فعال آن به صفر dispose می‌شود.
 
 ### 2.3 زمان‌بندی
@@ -1583,7 +1583,7 @@ OraPulse تک‌نمونه‌ای بودن را فرض می‌گیرد:
 | ذخیره‌سازی | `DBA_TABLESPACE_USAGE_METRICS`، `DBA_TABLESPACES`، `V_$TEMP_SPACE_HEADER` |
 | top SQL | `V_$SQLSTATS` |
 
-- `V$` در SQL مترادف view زیرین `V_$` است؛ grantها روی شیء `V_$` (یا از طریق `SELECT_CATALOG_ROLE` که viewهای کارایی پویا و بیشتر viewهای کاتالوگ `DBA_` را پوشش می‌دهد) داده می‌شوند. رویه پروژه، grantهای صریح با حداقل privilege است که در `docs/oracle-privileges.md` مستند شده‌اند؛ OraPulse هیچ grantای صادر نمی‌کند.
+- `V$` در SQL مترادف view زیرین `V_$` است؛ grantها روی شیء `V_$` (یا از طریق `SELECT_CATALOG_ROLE` که viewهای کارایی پویا و بیشتر viewهای کاتالوگ `DBA_` را پوشش می‌دهد) داده می‌شوند. رویه پروژه، grantهای صریح با حداقل privilege است که در `docs/oracle/privileges.md` مستند شده‌اند؛ OraPulse هیچ grantای صادر نمی‌کند.
 - grant مفقود به `ORA-00942` یا `ORA-01031` می‌انجامد و به `view_unavailable` یا `insufficient_privileges` طبقه‌بندی می‌شود. چون هر بخش جداگانه اجرا می‌شود، فقط همان قابلیت تنزل می‌یابد؛ سایر بخش‌های گروه همچنان نمونه تولید می‌کنند و اجرا `partial` علامت می‌خورد.
 - احتمال مفقودبودن اشیای `DBA_` برای حساب پایش با حداقل privilege بیشتر است و معمولاً بیش از همه به بازبینی صریح DBA نیاز دارند.
 - دسترسی `SYSDBA` فقط برای توسعه محلی در کد وجود دارد، به کاربر `SYS` محدود است و باید صریحاً فعال شود؛ هیچ دستور بالا به آن نیاز ندارد.
@@ -1680,20 +1680,21 @@ OraPulse تک‌نمونه‌ای بودن را فرض می‌گیرد:
 - اگر view روی هدف‌های production بزرگ است، `V$SQLSTATS` را پیش از مرتب‌سازی با predicate ارزان‌تری رتبه‌بندی/فیلتر کنید (مثلاً `elapsed_time > :floor`) (**احتمالی**؛ ابتدا اندازه‌گیری کنید).
 - انتخاب `NUM_CPUS` را در کنار دو ردیف CPU در نظر بگیرید — یک ردیف بیشتر از viewای که از قبل خوانده می‌شود، نرمال‌سازی به‌ازای هر هسته را ممکن می‌کند.
 
-### 8.6 فاصله مستندات از کد (در برابر کد منبع بررسی شده)
+### 8.6 فاصله مستندات از کد (هم‌راستا شده در 2026-11-09)
 
-| موضوع | وضعیت اعلام‌شده در `docs/metrics.md` / `docs/target-collection-queries.sql` | کد منبع (`core/config.py`، `oracle/*.py`) |
-|---|---|---|
-| حد اتصال کلی به هدف | 8 | `_MAX_GLOBAL = 16` |
-| `collector_concurrency` | 4 (بازه 1–8) | 12 (بازه 1–16) |
-| `collector_max_rows` | 50 | 100 (1–200) |
-| `collector_sql_max_rows` | 20 | 50 (1–100) |
-| `collector_sql_text_max_chars` | 200 | 1000 (50–1000) |
-| نوع `CURRENT_UTILIZATION` | «متن عددی» توصیف شده | `NUMBER`؛ ستون نویسه‌ای `LIMIT_VALUE` است (`UNLIMITED` ممکن است) |
-| معنای ظرفیت tablespace | بیان نشده | `TABLESPACE_SIZE` حداکثر اندازه ممکن است؛ view tablespaceهای دائمی، موقت و undo را پوشش می‌دهد |
-| حفاظت در برابر سرریز حد ردیف | وانمود می‌شود بریدن را تشخیص می‌دهد | برای دستورهای محدودشده فعال نمی‌شود (8.4 مورد 1) |
+اختلاف پیشین مستندات و کد برای حد اتصال کلی به هدف (اکنون 16)، `collector_concurrency` (12، بازه
+1–16)، `collector_max_rows` (100، بازه 1–200)، `collector_sql_max_rows` (50، بازه 1–100) و
+`collector_sql_text_max_chars` (1000، بازه 50–1000) در `monitoring-metrics.md` و
+`target-collection-queries.sql` اصلاح شده است. نکات معنایی زیر همچنان برای بازبینی مفیدند:
 
-مقادیر کد منبع معتبرند؛ این جدول آمده تا مستندات نثرین را بتوان آگاهانه اصلاح کرد. هنگام نگارش، چند مقدار بالا از تغییرات commitنشده در working tree می‌آیند که پیش‌فرض‌های commitشده را افزایش داده‌اند (هم‌روندی 6 → 12 و محدوده 1–8 → 1–16، `max_rows` از 50 → 100، `sql_max_rows` از 20 → 50، `sql_text_max_chars` از 200 → 1000، `_MAX_GLOBAL` از 8 → 16). بنابراین ممکن است بخشی از اختلاف با commitشدن آن تغییر و به‌روزرسانی مستندات برای تطبیق با آن، خودبه‌خود برطرف شود.
+| موضوع | نکته |
+|---|---|
+| نوع `CURRENT_UTILIZATION` | `CURRENT_UTILIZATION` از نوع `NUMBER` است؛ ستون نویسه‌ای `LIMIT_VALUE` است و می‌تواند `UNLIMITED` باشد. |
+| معنای ظرفیت tablespace | `TABLESPACE_SIZE` حداکثر اندازه ممکن است؛ view شامل tablespaceهای دائمی، موقت و undo است. |
+| حفاظت در برابر سرریز حد ردیف | محافظ `limit + 1` برای SQLهایی که خودشان `FETCH FIRST :row_limit` دارند فعال نمی‌شود و صرفاً یک بررسی دفاعی برای پرس‌وجوهای بدون محدودیت SQL است. |
+| bind ردیف waits | دستور waits از یک ثابت داخلی به‌جای bind استاندارد `:row_limit` استفاده می‌کند؛ در صورت تغییر رفتار حد ردیف این را مستند کنید. |
+
+مقادیر کد منبع معتبرند. این یادداشت را فقط پس از بازبینی مجدد کد و مستندات به‌روز کنید.
 
 ---
 
@@ -1752,10 +1753,10 @@ OraPulse تک‌نمونه‌ای بودن را فرض می‌گیرد:
 
 | فایل | کاربرد |
 |---|---|
-| `docs/metrics.md` | معنای سنجه‌ها، تناوب‌ها، واحدها، قواعد هشدار و رفتار قابلیت‌ها (همراه با اختلاف ذکرشده در 8.6). |
-| `docs/oracle-privileges.md` | viewهای منبع ثابت به‌ازای قابلیت؛ سیاست grant. |
-| `docs/target-collection-queries.sql` | فهرست دستورها و بررسی grant برای اپراتور. |
-| `docs/data-model.md` | مدل ذخیره‌سازی و indexها. |
+| `docs/oracle/monitoring-metrics.md` | معنای سنجه‌ها، تناوب‌ها، واحدها، قواعد هشدار و رفتار قابلیت‌ها (همراه با اختلاف ذکرشده در 8.6). |
+| `docs/oracle/privileges.md` | viewهای منبع ثابت به‌ازای قابلیت؛ سیاست grant. |
+| `docs/oracle/target-collection-queries.sql` | فهرست دستورها و بررسی grant برای اپراتور. |
+| `docs/architecture/data-model.md` | مدل ذخیره‌سازی و indexها. |
 | `docs/README.md`، `ai-docs/README.md` | وضعیت فعلی، ناورداها، نقشه‌های نگه‌دارنده. |
 | `docs/architecture-decisions.md`، `docs/implementation-plan.md` | تصمیم‌ها (ADRها) و بررسی‌های تأییدشده. |
 
@@ -1789,7 +1790,7 @@ OraPulse تک‌نمونه‌ای بودن را فرض می‌گیرد:
 
 - مستندات python-oracledb — اتصال `call_timeout`، `tcp_connect_timeout`، حالت thin در برابر thick، `AUTH_MODE_SYSDBA`.
 - مستندات SQLAlchemy 2.x — `create_engine`، `NullPool`، رویدادهای اتصال (`begin`).
-- پروژه: `docs/metrics.md`، `docs/oracle-privileges.md`، `docs/target-collection-queries.sql`، `docs/data-model.md`، `docs/architecture-decisions.md`، `docs/implementation-plan.md`.
+- پروژه: `docs/oracle/monitoring-metrics.md`، `docs/oracle/privileges.md`، `docs/oracle/target-collection-queries.sql`، `docs/architecture/data-model.md`، `docs/architecture-decisions.md`، `docs/implementation-plan.md`.
 
 ### 10.3 وضعیت راستی‌آزمایی
 

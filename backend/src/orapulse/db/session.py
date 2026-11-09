@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
 from typing import cast
 
-from fastapi import HTTPException, Request, status
-from sqlalchemy import Engine, create_engine
+import oracledb
+from fastapi import Request
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from orapulse.core.config import Settings
@@ -28,42 +28,31 @@ def get_optional_engine(request: Request) -> Engine | None:
 
 
 def create_central_engine(settings: Settings) -> Engine:
-    """Create a bounded Oracle engine for the application schema, never a target."""
+    """Create a bounded, timed Oracle engine for the application schema, never a target."""
 
     if settings.database_url is None:
         raise ValueError("Central Oracle database URL is not configured")
 
-    return create_engine(
+    pool_size = max(12, settings.collector_concurrency)
+    engine = create_engine(
         settings.database_url.get_secret_value(),
         pool_pre_ping=True,
-        pool_size=12,
-        max_overflow=0,
+        pool_size=pool_size,
+        max_overflow=4,
         pool_timeout=15,
         pool_recycle=1800,
+        connect_args={
+            "tcp_connect_timeout": settings.database_connect_timeout_seconds,
+        },
     )
 
+    @event.listens_for(engine, "connect")
+    def set_driver_call_timeout(
+        dbapi_connection: oracledb.Connection,
+        connection_record: object,
+    ) -> None:
+        del connection_record
+        if isinstance(dbapi_connection, oracledb.Connection):
+            dbapi_connection.call_timeout = settings.database_call_timeout_ms
 
-def get_engine(request: Request) -> Engine:
-    """Inject the app-scoped central Oracle engine into synchronous route handlers."""
-
-    engine = request.app.state.engine
-    if engine is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Central application database is not configured",
-        )
-    return cast(Engine, engine)
-
-
-def get_db(request: Request) -> Generator[Session, None, None]:
-    """Yield and close a synchronous SQLAlchemy session from app-scoped state."""
-
-    factory = request.app.state.session_factory
-    if factory is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Central application database is not configured",
-        )
-
-    with cast(SessionFactory, factory)() as session:
-        yield session
+    return engine

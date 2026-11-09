@@ -127,7 +127,7 @@ def top_sql_snapshot(
     session: _DbSession,
     query: Annotated[TopSqlSnapshotQuery, Query()],
 ) -> TopSqlSnapshotResponse:
-    """Rank rows from one persisted shared-pool sample; never return SQL text."""
+    """Rank rows from one persisted shared-pool sample; text stays bounded and opt-in."""
 
     del authenticated
     _require_registered_target(session, database_id)

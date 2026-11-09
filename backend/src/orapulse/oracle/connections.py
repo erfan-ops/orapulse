@@ -178,7 +178,7 @@ class TargetConnectionManager:
         if not 1 <= max_targets <= _MAX_TARGETS:
             raise ValueError("Target limit must be between 1 and 64")
         if not 1 <= max_global_connections <= _MAX_GLOBAL:
-            raise ValueError("Global connection limit must be between 1 and 8")
+            raise ValueError("Global connection limit must be between 1 and 16")
         if not 1 <= max_per_target_connections <= 4:
             raise ValueError("Per-target connection limit must be between 1 and 4")
         if not 0 < connect_timeout <= 30 or not 0 < call_timeout_ms <= 60_000:

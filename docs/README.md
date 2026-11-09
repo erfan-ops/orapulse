@@ -1,32 +1,66 @@
 # OraPulse Documentation
 
-OraPulse is being built incrementally. These operator/developer notes must reflect implemented behavior, not planned-but-unavailable monitoring features.
+OraPulse is a centralized monitoring console for multiple Oracle databases. It registers targets,
+collects read-only performance data on a bounded schedule into a central Oracle application schema,
+and serves current and historical health, performance, storage, session, SQL, and alert views through
+a React dashboard and typed HTTP API.
 
-## Current status
+This page is the orientation layer. Start here, then follow the links for the subsystem you need.
+The documentation is delivered through Step 09 (the final documentation/handoff pass); application
+behavior and verification are those recorded through Step 08. Unimplemented or unverified items are
+marked as such. Never infer production readiness from a successful build.
 
-- Phases 1–4 have offline implementation coverage: central schema settings, Fernet target credential encryption, Admin/Viewer sessions and CSRF checks, an Admin-protected registry, bounded read-only Oracle identity tests, and a separate standalone collector. Step 3 adds fixed-query collection, per-capability outcomes, central persistence for run/schedule/identity/metric/session/tablespace/top-SQL samples, counter baselines, leases, bounded concurrency, backoff and shutdown handling. Step 4 adds indexed, authenticated, bounded metric-history reads with stable pagination/null-preserving downsampling and an explicitly invoked bounded retention cleanup. Step 6 adds the authenticated database-history dashboard, an Admin-only persisted fleet overview with per-group freshness, and bounded persisted session/tablespace/top-SQL snapshot reads. Step 7 adds the collector-evaluated alert lifecycle (dedup, cooldown, hysteresis, resolution, Admin acknowledgement), plan-hash and optional bounded SQL text, runner/blocker detail, and the alerts/overview frontend; migrations `0004_alerts` and `0005_top_sql_details` are written but were not applied by this session.
-- **Important privilege boundaries:** Collect read-only data only. Never change target configuration, create target objects, kill sessions, or execute target DDL/DML. Do not put actual passwords in source, tests, fixtures, docs, logs, API responses, screenshots, or commit history. Never return stored passwords; API responses contain only `has_credentials` and masked connection information. Do not install frontend packages; that action was blocked by environment policy. Do not request, repeat, inspect, or expose the bootstrap Admin password. Do not run migrations as SYS; if schema privileges are missing, report the requirement and do not grant or switch identities.
-- The API exposes liveness/readiness, authentication/session, target-registry, metric-history, overview, alert, and persisted diagnostic-snapshot endpoints. Metric history requires an authenticated session; Admin and Viewer roles may read registered-target history. `GET /api/v1/overview` and the session/tablespace/top-SQL snapshot endpoints are Admin-only and read only persisted central-store state. Alert listing and detail are readable by any authenticated user; acknowledgement and per-target rule changes are Admin-only and CSRF-protected. Readiness reports central schema status without exposing driver diagnostics. The standalone collector requires the central schema URL and target encryption key; FastAPI startup does not start it and does not evaluate alerts. See [metrics and collection](metrics.md) for current behavior and limitations.
-- The operator previously reported reviewing and applying the Phase 2 security/registry migration (`0001_security_registry`). On 2026-11-03 an authorized local run used the operator-provided central schema and the three registered targets: API readiness reported `central_database: ok`, the read-only collector persisted runs and samples to the central store, and the read APIs were exercised. The current Alembic revision and privileges were not separately queried. Several collection groups report `view_unavailable` or `connection_failed` (for example memory and waits), so target capability coverage is partial. No target writes, DDL/DML, grants, or session kills were attempted.
-- Offline migration DDL assertions cover the Phase 2 security/registry tables, Step 3 collection tables, and Step 4 history/retention indexes, along with Oracle-compatible constrained integer booleans, 32-character UUID strings, indexes, and plain `TIMESTAMP` columns. These are source/dialect checks, not proof of live schema state.
-- Authorized target endpoints may be registered through the Admin UI/API. For explicitly confirmed local development only, `uv run orapulse-seed-targets --confirm-local-development` imports entries from the ignored `backend/.secrets/targets.json` file into the central OraPulse registry. It does not write to monitored databases, and is not a production import path. See [Oracle connections and privileges](oracle-privileges.md) for format and safeguards.
-- See [Oracle connections and privileges](oracle-privileges.md) for configuration, SYSDBA restrictions, key handling, collector source-view requirements, and migration commands. [Metrics and collection](metrics.md) describes current metric semantics, history queries, retention, alert rules, and diagnostic capability state; [data model](data-model.md) describes Step 3 storage, Step 4 indexes, and Step 7 alert tables. Detailed decisions, phase gates, risks, checks, and future subsystem documentation are tracked in [the implementation plan](implementation-plan.md). Review [architecture decisions](architecture-decisions.md) before changing cross-cutting design.
+## Reading paths
 
-## Set up locally
+- **Operator / evaluator:** [Operations setup](operations/setup.md) → [Configuration](operations/configuration.md) → [Deployment](operations/deployment.md) → [Troubleshooting](operations/troubleshooting.md) → [Security](security.md).
+- **Oracle administrator:** [Monitoring metrics](oracle/monitoring-metrics.md) → [Privileges and grants](oracle/privileges.md) → [Version compatibility](oracle/version-compatibility.md).
+- **API consumer:** [API overview](api/README.md) → [Architecture overview](architecture/overview.md).
+- **Maintainer:** [Architecture overview](architecture/overview.md) → [Backend](architecture/backend.md) → [Frontend](architecture/frontend.md) → [Data model](architecture/data-model.md) → [Architecture decisions](architecture-decisions.md) → [Implementation plan](implementation-plan.md).
+- **AI coding agent:** start with [`../ai-docs/README.md`](../ai-docs/README.md).
 
-Use the repository [README](../README.md) for current Windows PowerShell setup, separate API/collector process startup commands, and backend/frontend checks. Step 3 collection state, Step 4 history/retention APIs, the Step 6 dashboard/overview/diagnostic reads, and the Step 7 alerts/diagnostics flows are implemented. Authenticated desktop/phone visual review of the overview and dashboard (Admin and Viewer; 1440 px and 390 px; dark and light) was completed on 2026-11-03 against the local API and a read-only collector run; the alerts page and Step 7 diagnostic additions have not been visually reviewed.
+## Architecture
 
-## Current guides
+- [System overview](architecture/overview.md) — context, process boundaries, collection and read data flow, deployment topology, and Mermaid diagrams.
+- [Backend architecture](architecture/backend.md) — FastAPI routers, services, repositories, persistence, collector, connection manager, and startup lifecycle.
+- [Frontend architecture](architecture/frontend.md) — routes, auth/session state, TanStack Query, typed client, ECharts, components, and design tokens.
+- [Data model](architecture/data-model.md) — tables, relationships, retention, indexes, counter/time semantics, and migration verification.
+- [Architecture decisions](architecture-decisions.md) — ADRs and open compatibility questions.
 
-- [Configuration, secrets and Oracle privileges](oracle-privileges.md) (security/registry setup and Step 3 collector view requirements; no grants are issued automatically).
-- [Metrics, collection sources, history and capabilities](metrics.md) (bounded Step 3 collection and Step 4 history/retention implemented offline; live Oracle source/privilege compatibility remains unverified).
-- [Data model and migrations](data-model.md) (security/registry, collection persistence, Step 4 history/retention indexes, and Step 7 alert tables — migrations `0002`–`0005` remain unapplied by this session).
-- [Architecture decisions](architecture-decisions.md).
-- [Oracle metrics query reference](oracle-metrics-reference.md) (every SQL statement OraPulse runs against a monitored target: origin, Oracle semantics, units, derived values, analysis uses, and limitations).
-- [Implementation plan and verified checks](implementation-plan.md).
+## Oracle
 
-## Future guides
+- [Monitoring metrics](oracle/monitoring-metrics.md) — implemented metric catalog, source views, units, cadences, derivations, history/retention API, fleet overview, alerts, diagnostics, and the metric glossary.
+- [Privileges and grants](oracle/privileges.md) — central/target connection roles, least-privilege monitoring grants, SYSDBA development-only policy, migration identity, and encryption-key handling.
+- [Version compatibility](oracle/version-compatibility.md) — verified Oracle/driver versions, capability detection, unsupported features, RAC scope, and licensing exclusions.
+- Deep references (large appendices; use for SQL-level review):
+  - [Oracle metrics query reference](oracle/metrics-reference.md) — every target SQL statement, semantics, units, derivations, and limitations.
+  - [Oracle metrics query reference (Persian)](oracle/metrics-reference-fa.md) — the same reference in Persian.
+  - [Target collection queries](oracle/target-collection-queries.sql) — grouped SQL and read-only grant checks.
+  - [Oracle dictionary and performance views](oracle-dictionary-and-performance-views.md) — local reference notes; not a claim of verified version behavior.
 
-Add focused documentation as these features are implemented: API contract (health, authentication/session, target registry and metrics/history routes), deployment hardening/security, central-store backup and retention operations, and additional troubleshooting. The current API route scope is described in the implementation plan, metrics/history/cleanup semantics in [metrics and collection](metrics.md), security and connection setup in [Oracle connections and privileges](oracle-privileges.md), and current runtime checks in [the root README](../README.md).
+## Operations
 
-No real credentials belong in this tree. Never claim a target/database is reachable without an actual authorized read-only connection check.
+- [Setup](operations/setup.md) — prerequisites, environment templates, dependency installation, migrations, and starting the API, collector, and frontend.
+- [Configuration](operations/configuration.md) — full settings catalog, target registration, encryption key, intervals, thresholds, and retention.
+- [Deployment](operations/deployment.md) — process topology, TLS/reverse proxy, health checks, graceful shutdown, backups/rollback, and the security operations checklist.
+- [Troubleshooting](operations/troubleshooting.md) — readiness, connection categories, collection capabilities, migration privileges, auth/CSRF/throttle errors, and chart freshness issues.
+
+## API and security
+
+- [API overview](api/README.md) — endpoint groups, authentication/authorization, pagination/cursors, error format, limits, and redacted response examples.
+- [Security](security.md) — threat boundaries, credential storage, authentication/session/CSRF, logging/redaction, request limits, and operational security.
+
+## Project tracking
+
+- [Implementation plan](implementation-plan.md) — baseline, phased scope, verification matrix, risks, and current pass/skip status.
+- [Step 08 progress](../STEP_08_PROGRESS.md) — the latest hardening and release-verification record.
+- [Architecture decisions](architecture-decisions.md) — decision log.
+
+## Documentation rules
+
+- Use fake or redacted example values only. Never put real passwords, encryption keys, tokens, or
+  credential-bearing connection strings in this tree.
+- Mark planned or unverified behavior explicitly. Do not document a feature as implemented if only
+  its code path or test scaffold exists.
+- Prefer links to the single authoritative page over copying paragraphs. The deep metric/query
+  references are intentionally large appendices; the layered pages summarize and link to them.
+- Keep operator guidance separate from AI-maintainer instructions in [`../ai-docs/`](../ai-docs/README.md).

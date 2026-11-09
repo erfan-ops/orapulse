@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
@@ -24,7 +25,9 @@ from orapulse.api.overview import router as overview_router
 from orapulse.api.targets import router as targets_router
 from orapulse.core.config import Settings, get_settings
 from orapulse.core.logging import configure_logging
+from orapulse.core.rate_limit import LoginThrottle
 from orapulse.db.session import create_central_engine, create_session_factory
+from orapulse.models.target import MonitoredTarget
 from orapulse.oracle.connections import TargetConnectionManager
 
 log = structlog.get_logger(__name__)
@@ -39,6 +42,65 @@ def _request_id(incoming: str | None) -> str:
         except ValueError:
             pass
     return str(uuid4())
+
+
+def _apply_security_headers(response: Response, *, secure_transport: bool) -> None:
+    """Apply conservative API response headers without breaking development docs."""
+
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    response.headers.setdefault("Cache-Control", "no-store")
+    if secure_transport:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+
+
+def _body_size_error(request: Request, limit: int) -> JSONResponse | None:
+    """Reject oversized or chunked request bodies before parsing them."""
+
+    if request.method not in {"POST", "PUT", "PATCH"}:
+        return None
+    request_id = getattr(request.state, "request_id", "unavailable")
+    if request.headers.get("transfer-encoding"):
+        return JSONResponse(
+            status_code=411,
+            content={
+                "detail": "Chunked request bodies are not supported; send Content-Length.",
+                "request_id": request_id,
+            },
+        )
+    raw_lengths = request.headers.getlist("content-length")
+    if len(raw_lengths) > 1:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Ambiguous Content-Length headers.", "request_id": request_id},
+        )
+    raw_length = raw_lengths[0] if raw_lengths else None
+    if raw_length is None:
+        return None
+    try:
+        content_length = int(raw_length)
+    except ValueError:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Invalid Content-Length header.", "request_id": request_id},
+        )
+    if content_length < 0:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Invalid Content-Length header.", "request_id": request_id},
+        )
+    if content_length > limit:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "detail": f"Request body exceeds the {limit} byte limit.",
+                "request_id": request_id,
+            },
+        )
+    return None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -66,6 +128,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 with Session(engine) as session:
                     try:
                         bootstrap_admin(session, app_settings)
+                        if (
+                            app_settings.target_encryption_key is None
+                            and session.scalar(select(MonitoredTarget.id).limit(1)) is not None
+                        ):
+                            raise RuntimeError(
+                                "ORAPULSE_TARGET_ENCRYPTION_KEY is required while registered "
+                                "targets have stored credentials"
+                            )
                         session.commit()
                     except Exception:
                         session.rollback()
@@ -92,6 +162,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.session_factory = None
     application.state.logger = log
     application.state.dummy_password_hash = _dummy_password_hash()
+    application.state.login_throttle = LoginThrottle(
+        max_failures=app_settings.login_max_failures,
+        window_seconds=app_settings.login_failure_window_seconds,
+    )
+
+    @application.middleware("http")
+    async def enforce_request_limits(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        """Reject oversized bodies and add safe headers to every API response."""
+
+        rejection = _body_size_error(request, app_settings.max_request_body_bytes)
+        if rejection is not None:
+            _apply_security_headers(rejection, secure_transport=app_settings.session_cookie_secure)
+            return rejection
+        response = await call_next(request)
+        _apply_security_headers(response, secure_transport=app_settings.session_cookie_secure)
+        return response
 
     application.add_middleware(
         CORSMiddleware,

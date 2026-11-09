@@ -1,6 +1,6 @@
 # Architecture Decisions
 
-**Status:** Architecture decisions for the implemented foundation and Steps 3–4 offline collector/history APIs. Revisit open Oracle compatibility, live grant, retention operations, and deployment questions only with authorized evidence; do not infer them from offline tests.
+**Status:** Architecture decisions for the implemented foundation through Step 08. Live central-schema revision/DDL, read-only target connectivity, collection, failure isolation, and persisted history were verified on 2026-11-09; deployment-specific grants, restore behavior, and visual review of the alerts UI remain open. Revisit open questions only with authorized evidence; do not infer them from offline tests.
 
 ## ADR-001: Separate API and collector processes
 
@@ -32,7 +32,7 @@
 
 **Reason:** Oracle release, privilege, and licensing differ; explicit per-query degradation is safer and more truthful than fabricated values or all-or-nothing collection.
 
-**Consequences:** Current source views, metrics, units, sampling defaults, bounds, and limitations are documented in [`metrics.md`](metrics.md); least-privilege review belongs to the operator. Offline fake-adapter tests do not establish actual view/column/grant compatibility. RAC is not claimed until separately implemented and tested.
+**Consequences:** Current source views, metrics, units, sampling defaults, bounds, and limitations are documented in [monitoring metrics](oracle/monitoring-metrics.md); least-privilege review belongs to the operator. Offline fake-adapter tests do not establish actual view/column/grant compatibility. RAC is not claimed until separately implemented and tested.
 
 ## ADR-005: UTC-naive persistence timestamps
 
@@ -82,11 +82,20 @@
 
 **Consequences:** Retention defaults to 90 days and the operator must invoke bounded cleanup; monitor sample volume and include central history plus the external encryption key in backup planning before long-running production collection. History returns at most 2,000 scalar observations per page across up to 24 requested catalog keys and a maximum 30-day range. If interval downsampling is requested for a result exceeding one page, the API rejects it rather than returning partial-range extrema; raw pagination uses `interval=0`. Limit Step 3 sample counts and diagnostic row volume; collection data and offline SQL checks do not establish live Oracle compatibility or deployment acceptance.
 
+## ADR-011: Release-hardening defaults at the process boundary
+
+**Decision:** Enforce release-hardening at the API boundary: reject oversized or chunked request bodies before parsing; apply conservative security headers; throttle failed sign-ins per `(client, username)` with bounded in-process state; rehash outdated passwords and prune the user's expired sessions on successful login; configure finite central-store connect/call timeouts and pool bounds derived from collector concurrency; split heavy frontend routes so ECharts is not in the initial bundle; handle Windows `CTRL_BREAK` in the collector. Keep every setting in the environment template and assert that coverage in tests.
+
+**Reason:** These are small, testable controls that close concrete review findings without adding a broker, cache, or deployment platform. In-process throttling is deliberately modest and honest about its limitation rather than pretending to be fleet-wide.
+
+**Consequences:** Multiple API workers require reverse-proxy rate limiting. The collector's central pool size follows `ORAPULSE_COLLECTOR_CONCURRENCY`, so raising concurrency also raises central connections. The lazy ECharts chunk may still exceed Vite's warning threshold but no longer delays the overview page.
+
 ## Open compatibility questions
 
-- Is the local Oracle XE 11.2 installation relevant to the target services, and does the selected current python-oracledb mode support the available client/server versions?
-- Can the current environment reach the central/target Oracle network, and which `orapulse` schema grants exist? A network probe was denied by environment policy; neither reachability nor login/migration privileges are verified.
-- Which dynamic performance view columns/statistics are exposed under a future least-privilege monitoring account?
-- What operational sample retention, target count, session/SQL volume, thresholds, and authentication deployment model are expected?
+- Which dynamic performance view columns/statistics and grants will a dedicated least-privilege monitoring account have? A 2026-11-09 smoke run collected all attempted groups successfully across 12 enabled targets, but not every group was reached for every target in the short run and the exact grants remain operator-specific.
+- What operational sample retention, target count, session/SQL volume, thresholds, and authentication deployment model are expected? These drive pool sizes, retention schedules, and reverse-proxy limits.
+- What restore procedure and key-rotation runbook are available for the central schema and encryption key?
+- Should the alerts/diagnostics UI receive a fresh authenticated visual review before release? Step 07 automated coverage exists, but the new visual review was not performed in Step 08.
+- Is the local Oracle XE 11.2 installation relevant to production clients? The live central and target checks used the operator's Oracle 19c services.
 
 Until verified, treat all as explicit assumptions/risks in `docs/implementation-plan.md`; do not probe around permission denials or claim connectivity.

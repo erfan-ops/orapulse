@@ -754,6 +754,7 @@ def test_alert_api_views_acknowledgement_and_role_boundaries(alert_api: ApiHarne
     assert payload["items"][0]["target_name"] == "History target-1"
     assert payload["items"][0]["rule_title"] == "Tablespace usage"
     assert payload["items"][0]["threshold_label"] == "80%"
+    assert alert_api.client.get("/api/v1/alerts", params={"offset": 100_001}).status_code == 422
 
     summary = alert_api.client.get("/api/v1/alerts/summary")
     assert summary.status_code == 200

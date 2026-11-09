@@ -141,7 +141,7 @@ def test_sysdbs_mode_requires_explicit_sys_user_and_adds_driver_flag() -> None:
     args = build_connect_args(sys_target, "safe-placeholder")
 
     assert args["mode"] == oracledb.AUTH_MODE_SYSDBA
-    assert args["tcp_connect_timeout"] == 5.0
+    assert args["tcp_connect_timeout"] == 15.0
     assert args["events"] is False
     with pytest.raises(ValueError, match="explicit SYSDBA"):
         build_connect_args(_target(username="SYS"), "safe-placeholder")

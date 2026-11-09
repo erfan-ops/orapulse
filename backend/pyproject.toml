@@ -38,7 +38,7 @@ build-backend = "hatchling.build"
 packages = ["src/orapulse"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "src/orapulse/tests"]
+testpaths = ["tests"]
 addopts = "--strict-config --strict-markers"
 
 [tool.ruff]
