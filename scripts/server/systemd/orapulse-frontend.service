@@ -1,0 +1,18 @@
+[Unit]
+Description=OraPulse frontend static server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__ORAPULSE_ROOT__
+Environment=ORAPULSE_FRONTEND_HOST=0.0.0.0
+Environment=ORAPULSE_FRONTEND_PORT=5173
+ExecStart=__ORAPULSE_ROOT__/scripts/server/run-frontend.sh
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

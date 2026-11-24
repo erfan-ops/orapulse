@@ -142,6 +142,23 @@ Serve the generated `frontend/dist/` directory from your HTTPS reverse proxy in 
 Configure `ORAPULSE_CORS_ORIGINS` with the exact browser origin and set
 `ORAPULSE_SESSION_COOKIE_SECURE=true` behind HTTPS.
 
+## Server deployment (Oracle Linux)
+
+For the internal `oracle@172.29.32.39:/home/ek-bi/orapulse/` host (API on 8000, static frontend on
+5173, separate collector), use the provided PowerShell deployment script and Linux run scripts:
+
+```powershell
+Copy-Item deploy/.env.server.example deploy/.env.server
+# edit deploy/.env.server (central URL, Fernet key, exact CORS origin)
+.\deploy.ps1 -Start none
+ssh oracle@172.29.32.39 "bash /home/ek-bi/orapulse/scripts/server/migrate.sh --apply"
+ssh oracle@172.29.32.39 "bash /home/ek-bi/orapulse/scripts/server/orapulse.sh restart all"
+```
+
+See [deploy/README.md](deploy/README.md) for prerequisites, later deploys, systemd, firewall, and
+troubleshooting. The scripts do not bypass the backup, least-privilege, or migration rules in
+[deployment and operations](docs/operations/deployment.md).
+
 ## Health and operations
 
 - `GET /health/live`: process liveness, no external I/O.

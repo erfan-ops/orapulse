@@ -1,0 +1,4 @@
+# Server deployment artifacts run on Linux; keep LF endings even with autocrlf on Windows.
+*.sh text eol=lf
+*.mjs text eol=lf
+scripts/server/systemd/*.service text eol=lf

@@ -1,0 +1,16 @@
+[Unit]
+Description=OraPulse collector (lease-held, separate from the API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__ORAPULSE_ROOT__/backend
+ExecStart=__ORAPULSE_ROOT__/scripts/server/run-collector.sh
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

@@ -95,6 +95,10 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# Server runtime artifacts created by scripts/server/orapulse.sh
+run/
+logs/
+
 # Local databases, exports, backups, and logs
 *.db
 *.sqlite

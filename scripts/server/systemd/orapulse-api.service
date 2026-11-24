@@ -1,0 +1,16 @@
+[Unit]
+Description=OraPulse API (FastAPI/uvicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__ORAPULSE_ROOT__/backend
+ExecStart=__ORAPULSE_ROOT__/scripts/server/run-api.sh
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

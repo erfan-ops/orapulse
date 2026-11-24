@@ -161,6 +161,26 @@ public API origin changes. Never put credentials, tokens, or keys in `VITE_*` va
 - [ ] Retention runbook scheduled and monitored
 - [ ] Collector process liveness monitored outside the API
 
+## Oracle Linux 9 server helper scripts
+
+This repository ships an optional deployment workflow for
+`oracle@172.29.32.39:/home/ek-bi/orapulse/`: the API on port 8000, the built frontend served on
+port 5173, and the collector as a separate process. It consists of:
+
+- `deploy.ps1` (repository root) — packages sources on Windows, uploads them over SSH/SCP,
+  installs dependencies with `uv`/`npm`, rebuilds the frontend, and restarts components.
+- `deploy/.env.server.example` — server environment template (copy to Git-ignored
+  `deploy/.env.server`); uploaded separately to `backend/.env` with mode 600.
+- `scripts/server/` — `setup.sh`, `migrate.sh`, `orapulse.sh` (start/stop/status), foreground
+  `run-*.sh` wrappers, a dependency-free static server for `frontend/dist`, and optional
+  `systemd --user` units.
+
+See [`../../deploy/README.md`](../../deploy/README.md) for the full procedure. These helpers do not
+relax the rules on this page: TLS/secure cookies, backups before migrations, least-privilege
+identities, and explicit migration authorization still apply. A plain-HTTP deployment necessarily
+runs the app with `ORAPULSE_ENVIRONMENT=development` because production mode requires Secure
+cookies; put HTTPS in front before switching to `production`.
+
 ## Related pages
 
 - [Setup](setup.md) — prerequisites, environment, migrations, startup.

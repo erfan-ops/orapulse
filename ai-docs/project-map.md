@@ -31,6 +31,9 @@
 │       ├── pages/          overview, sign-in
 │       ├── styles/         global.css tokens
 │       └── test/           RTL render helpers/setup
+├── deploy/                 server env template and deployment guide (README.md)
+├── deploy.ps1              Windows PowerShell upload/build/restart for the Linux server
+├── scripts/server/         Linux setup/migrate/run/static-server/systemd helpers
 ├── docs/                   operator/developer documentation (see docs/README.md)
 ├── ai-docs/                this maintainer context
 ├── STEP_06/07/08_PROGRESS  phase verification records (root)
