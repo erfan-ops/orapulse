@@ -35,6 +35,7 @@ its credential-bearing values anywhere.
 | [`security-boundaries.md`](security-boundaries.md) | Secrets, auth, roles, no arbitrary SQL, read-only. |
 | [`known-limitations.md`](known-limitations.md) | Real limitations and unverified scope. |
 | [`change-workflow.md`](change-workflow.md) | Safe-change checklist and reporting rules. |
+| [`server-storage-monitoring-design.md`](server-storage-monitoring-design.md) | Server-side OS and ASM storage monitoring architecture proposal. Design only. |
 
 ## Current state (2026-11-09)
 
