@@ -84,6 +84,10 @@ uv run orapulse-api
 uv run orapulse-collector
 ```
 
+On an offline host, invoke the existing virtual environment directly (for example
+`backend/.venv/bin/orapulse-api` and `backend/.venv/bin/orapulse-collector`) or use
+`scripts/server/orapulse.sh`; `uv run` may attempt to resolve packages.
+
 Both processes read the same environment file. A supervisor should restart the API on failure and
 restart the collector with a small delay; the collector's lease and capped backoff prevent duplicate
 or unbounded retry storms.
@@ -113,6 +117,9 @@ Run these from `backend/` with the deployment environment configured:
 4. Inspect generated timestamp columns for plain `TIMESTAMP` (no time zone).
 5. Apply with `uv run alembic upgrade head`.
 6. Verify with `uv run alembic current` and `uv run alembic check`.
+
+On an offline host, avoid `uv run` and use the existing environment directly, for example
+`backend/.venv/bin/alembic history`, or the provided `scripts/server/migrate.sh` wrapper.
 
 Never run migrations as SYS. If a privilege is missing, record the exact requirement and stop; do not
 grant privileges automatically or switch identities. Downgrades are not guaranteed to preserve data;
@@ -144,8 +151,10 @@ $env:VITE_API_BASE_URL = "https://orapulse.example.com"
 npm run build
 ```
 
-Upload `dist/` to the web server. `VITE_API_BASE_URL` is compiled into the bundle; rebuild when the
-public API origin changes. Never put credentials, tokens, or keys in `VITE_*` variables.
+Upload only `dist/` to the web server; the React/TypeScript sources and `node_modules` stay on the
+build workstation. The server does not need npm or internet access. `VITE_API_BASE_URL` is compiled
+into the bundle; rebuild when the public API origin changes. Never put credentials, tokens, or keys
+in `VITE_*` variables.
 
 ## Security operations checklist
 
@@ -167,13 +176,20 @@ This repository ships an optional deployment workflow for
 `oracle@172.29.32.39:/home/ek-bi/orapulse/`: the API on port 8000, the built frontend served on
 port 5173, and the collector as a separate process. It consists of:
 
-- `deploy.ps1` (repository root) — packages sources on Windows, uploads them over SSH/SCP,
-  installs dependencies with `uv`/`npm`, rebuilds the frontend, and restarts components.
+- `deploy.ps1` (repository root) — builds the frontend on Windows, uploads the backend sources plus
+  only the built `frontend/dist` over SSH/SCP, verifies the pre-provisioned `backend/.venv`, and
+  restarts components. It does not run `uv`, `npm`, or package installs on the server.
 - `deploy/.env.server.example` — server environment template (copy to Git-ignored
   `deploy/.env.server`); uploaded separately to `backend/.env` with mode 600.
 - `scripts/server/` — `setup.sh`, `migrate.sh`, `orapulse.sh` (start/stop/status), foreground
-  `run-*.sh` wrappers, a dependency-free static server for `frontend/dist`, and optional
-  `systemd --user` units.
+  `run-*.sh` wrappers, a shared `lib.sh` Node-discovery helper, a dependency-free static server for
+  `frontend/dist`, and optional `systemd --user` units.
+
+The server is treated as offline: `backend/.venv` must already exist with dependencies installed for
+its OS, Node.js is used only to serve the uploaded static bundle, and `setup.sh` performs verification
+instead of installation or building. The scripts find Node from `PATH`, common install locations, or
+the login/interactive shell. Use `deploy.ps1 -NodeBin <absolute-path>` or set `ORAPULSE_NODE_BIN`
+when systemd or non-interactive SSH cannot find it.
 
 See [`../../deploy/README.md`](../../deploy/README.md) for the full procedure. These helpers do not
 relax the rules on this page: TLS/secure cookies, backups before migrations, least-privilege

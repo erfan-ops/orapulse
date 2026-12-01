@@ -48,7 +48,7 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 }
 
 if (!existsSync(join(DIST_DIR, 'index.html'))) {
-  console.error(`Frontend build not found at ${DIST_DIR}. Run scripts/server/setup.sh first.`)
+  console.error(`Frontend build not found at ${DIST_DIR}. Build it on the workstation and redeploy.`)
   process.exit(1)
 }
 

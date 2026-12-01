@@ -4,20 +4,33 @@
     Deploy OraPulse to an Oracle Linux server over SSH/SFTP.
 
 .DESCRIPTION
-    Packages the backend sources, frontend sources, and server scripts, uploads them to
-    /home/ek-bi/orapulse, installs dependencies with uv/npm on the server, builds the
-    frontend, and restarts the selected components.
+    Builds the frontend on this workstation, packages the backend sources, the built
+    frontend (frontend/dist), and the server scripts, uploads the archive to
+    /home/ek-bi/orapulse, and restarts the selected components.
+
+    The deployment server is treated as offline. It does not run uv, npm, or any
+    dependency install/build command. The existing backend virtual environment
+    (backend/.venv) and its installed packages are verified and reused, and only the
+    built HTML/CSS/JavaScript from frontend/dist is uploaded for the UI.
 
     Secrets are never put in the archive. The backend environment is uploaded separately
-    from deploy/.env.server (Git-ignored), and frontend/.env.production is generated from
-    -ApiBaseUrl.
+    from deploy/.env.server (Git-ignored). -ApiBaseUrl is compiled into the frontend
+    locally before the bundle is uploaded.
 
 .EXAMPLE
     .\deploy.ps1
 
 .EXAMPLE
     .\deploy.ps1 -Start none
-    # Upload and build only; configure the environment and migrate manually afterwards.
+    # Build locally, upload, and verify only; migrate and start manually afterwards.
+
+.EXAMPLE
+    .\deploy.ps1 -SkipFrontendBuild
+    # Upload the existing frontend/dist without rebuilding it locally.
+
+.EXAMPLE
+    .\deploy.ps1 -NodeBin /home/oracle/.nvm/versions/node/v26.13.1/bin/node
+    # Pass an explicit server Node path when non-interactive SSH cannot discover it.
 
 .EXAMPLE
     .\deploy.ps1 -Start api,frontend
@@ -36,8 +49,10 @@ param(
     [ValidateSet('all', 'api', 'frontend', 'collector', 'none')]
     [string[]]$Start = @('all'),
     [string]$SshKey = '',
+    [string]$NodeBin = '',
     [switch]$ApplyMigrations,
     [switch]$SkipSetup,
+    [switch]$SkipFrontendBuild,
     [switch]$SkipEnvUpload,
     [switch]$ForceEnv
 )
@@ -53,6 +68,7 @@ if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction Sile
 # ---------------------------------------------------------------------------
 
 $repoRoot = $PSScriptRoot
+$apiBaseUrlWasSpecified = -not [string]::IsNullOrWhiteSpace($ApiBaseUrl)
 if ([string]::IsNullOrWhiteSpace($ApiBaseUrl)) {
     $ApiBaseUrl = "http://${ServerHost}:8000"
 }
@@ -78,6 +94,10 @@ if ($RemoteUser -notmatch '^[A-Za-z_][A-Za-z0-9._-]*$') {
 }
 if ($RemotePath -notmatch '^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$') {
     throw "RemotePath must be a plain absolute POSIX path (letters, digits, '.', '_', '-', '/'): $RemotePath"
+}
+if (-not [string]::IsNullOrWhiteSpace($NodeBin) -and
+    $NodeBin -notmatch '^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$') {
+    throw "NodeBin must be a plain absolute POSIX path (letters, digits, '.', '_', '-', '/'): $NodeBin"
 }
 
 $apiUri = $null
@@ -107,6 +127,10 @@ if (-not [string]::IsNullOrWhiteSpace($SshKey)) {
 }
 
 $remoteTarget = "${RemoteUser}@${ServerHost}"
+$remoteNodeEnv = ''
+if (-not [string]::IsNullOrWhiteSpace($NodeBin)) {
+    $remoteNodeEnv = "env ORAPULSE_NODE_BIN='$NodeBin' "
+}
 
 function Invoke-Ssh {
     param(
@@ -137,6 +161,68 @@ function Copy-ToServer {
     }
 }
 
+function Assert-LocalNodeVersion {
+    $nodeVersion = (& node -p 'process.versions.node').Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Failed to read the local Node.js version.'
+    }
+    $parsedVersion = $null
+    if (-not [Version]::TryParse($nodeVersion, [ref]$parsedVersion) -or
+        $parsedVersion -lt [Version]'22.12.0') {
+        throw "Node.js $nodeVersion is too old; the frontend requires >= 22.12.0."
+    }
+    return $nodeVersion
+}
+
+function Build-LocalFrontend {
+    foreach ($tool in @('node', 'npm')) {
+        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+            throw "Required local command '$tool' was not found on PATH. Install Node.js 22.12+ (with npm) or pass -SkipFrontendBuild with an existing frontend/dist."
+        }
+    }
+
+    $nodeVersion = Assert-LocalNodeVersion
+    $frontendDir = Join-Path $repoRoot 'frontend'
+
+    if (-not (Test-Path -LiteralPath (Join-Path $frontendDir 'node_modules'))) {
+        Write-Host 'Installing frontend dependencies locally (npm ci)...' -ForegroundColor Cyan
+        Push-Location $frontendDir
+        try {
+            & npm ci
+            if ($LASTEXITCODE -ne 0) {
+                throw "npm ci failed with exit code $LASTEXITCODE. Install the frontend dependencies locally, then retry; the offline server cannot install them."
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    $previousApiBaseUrl = $env:VITE_API_BASE_URL
+    try {
+        $env:VITE_API_BASE_URL = $ApiBaseUrl
+        Write-Host "Building frontend locally (Node.js $nodeVersion, VITE_API_BASE_URL=$ApiBaseUrl)..." -ForegroundColor Cyan
+        Push-Location $frontendDir
+        try {
+            & npm run build
+            if ($LASTEXITCODE -ne 0) {
+                throw "npm run build failed with exit code $LASTEXITCODE."
+            }
+        } finally {
+            Pop-Location
+        }
+    } finally {
+        if ($null -eq $previousApiBaseUrl) {
+            Remove-Item Env:VITE_API_BASE_URL -ErrorAction SilentlyContinue
+        } else {
+            $env:VITE_API_BASE_URL = $previousApiBaseUrl
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath (Join-Path $frontendDir 'dist/index.html'))) {
+        throw 'The frontend build did not produce frontend/dist/index.html.'
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Archive
 # ---------------------------------------------------------------------------
@@ -148,20 +234,24 @@ $includePaths = @(
     'backend/uv.lock',
     'backend/alembic.ini',
     'backend/README.md',
-    'frontend/src',
-    'frontend/package.json',
-    'frontend/package-lock.json',
-    'frontend/tsconfig.json',
-    'frontend/tsconfig.app.json',
-    'frontend/tsconfig.node.json',
-    'frontend/vite.config.ts',
-    'frontend/eslint.config.js',
-    'frontend/index.html',
+    'frontend/dist',
     'scripts/server',
     'deploy/.env.server.example',
     'deploy/README.md',
     'README.md'
 )
+
+if ($SkipFrontendBuild) {
+    if (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'frontend/dist/index.html'))) {
+        throw 'frontend/dist/index.html is missing. Build the frontend locally or omit -SkipFrontendBuild.'
+    }
+    if ($apiBaseUrlWasSpecified) {
+        Write-Warning '-SkipFrontendBuild uploads the existing frontend/dist unchanged; -ApiBaseUrl only takes effect when the bundle is rebuilt.'
+    }
+    Write-Host 'Using the existing frontend build in frontend/dist (-SkipFrontendBuild).' -ForegroundColor Yellow
+} else {
+    Build-LocalFrontend
+}
 
 foreach ($relativePath in $includePaths) {
     if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $relativePath))) {
@@ -232,20 +322,6 @@ try {
         throw "The server has no backend/.env. Create deploy/.env.server locally, or deploy with -Start none, configure $remoteEnv on the server, then start the services manually."
     }
 
-    $frontendEnvLocal = Join-Path ([System.IO.Path]::GetTempPath()) "orapulse-frontend-env-$stamp"
-    [System.IO.File]::WriteAllText(
-        $frontendEnvLocal,
-        "VITE_API_BASE_URL=$ApiBaseUrl`n",
-        (New-Object System.Text.UTF8Encoding($false))
-    )
-    try {
-        Write-Host "Writing frontend API origin: $ApiBaseUrl" -ForegroundColor Cyan
-        Copy-ToServer $frontendEnvLocal "$RemotePath/frontend/.env.production"
-    } finally {
-        Remove-Item -LiteralPath $frontendEnvLocal -Force -ErrorAction SilentlyContinue
-    }
-    Invoke-Ssh "chmod 644 '$RemotePath/frontend/.env.production' && sed -i 's/\r`$//' '$RemotePath/frontend/.env.production'"
-
     # Windows checkouts can carry CRLF; normalize shell scripts and unit files.
     Invoke-Ssh "find '$RemotePath/scripts/server' -type f \( -name '*.sh' -o -name '*.service' \) -exec sed -i 's/\r`$//' {} + ; find '$RemotePath/scripts/server' -type f -name '*.sh' -exec chmod +x {} +"
 
@@ -254,11 +330,11 @@ try {
     # -----------------------------------------------------------------------
 
     if (-not $SkipSetup) {
-        Write-Host "Installing dependencies and building the frontend on the server..." -ForegroundColor Cyan
-        Write-Host "(uv sync --locked --no-dev; npm ci; npm run build)" -ForegroundColor DarkGray
-        Invoke-Ssh "bash '$RemotePath/scripts/server/setup.sh'"
+        Write-Host "Verifying the pre-provisioned server environment..." -ForegroundColor Cyan
+        Write-Host "(existing backend/.venv and uploaded frontend/dist; no uv, npm, or network)" -ForegroundColor DarkGray
+        Invoke-Ssh "${remoteNodeEnv}bash '$RemotePath/scripts/server/setup.sh'"
     } else {
-        Write-Host "Skipping dependency install and frontend build (-SkipSetup)." -ForegroundColor Yellow
+        Write-Host "Skipping server environment verification (-SkipSetup)." -ForegroundColor Yellow
     }
 
     if ($ApplyMigrations) {
@@ -270,7 +346,7 @@ try {
 
     if ($willStart) {
         Write-Host "Restarting OraPulse components: $startArg" -ForegroundColor Cyan
-        Invoke-Ssh "bash '$RemotePath/scripts/server/orapulse.sh' restart $startArg"
+        Invoke-Ssh "${remoteNodeEnv}bash '$RemotePath/scripts/server/orapulse.sh' restart $startArg"
         Invoke-Ssh "bash '$RemotePath/scripts/server/orapulse.sh' status"
     } else {
         Write-Host "Skipping service start (-Start none)." -ForegroundColor Yellow

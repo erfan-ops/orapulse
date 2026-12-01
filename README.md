@@ -159,6 +159,10 @@ See [deploy/README.md](deploy/README.md) for prerequisites, later deploys, syste
 troubleshooting. The scripts do not bypass the backup, least-privilege, or migration rules in
 [deployment and operations](docs/operations/deployment.md).
 
+The deployment host is treated as offline: `deploy.ps1` builds the frontend on the workstation and
+uploads only `frontend/dist` (HTML/CSS/JavaScript), and reuses the existing server `backend/.venv`
+instead of running `uv` or `npm` there.
+
 ## Health and operations
 
 - `GET /health/live`: process liveness, no external I/O.

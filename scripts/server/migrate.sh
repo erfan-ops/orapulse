@@ -28,7 +28,7 @@ EOF
 esac
 
 if [[ ! -x "$BACKEND/.venv/bin/alembic" ]]; then
-    echo "Backend virtual environment is missing. Run scripts/server/setup.sh first." >&2
+    echo "Backend virtual environment is missing. Provision backend/.venv on the server, then run scripts/server/setup.sh to verify it." >&2
     exit 1
 fi
 

@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Install backend dependencies and build the frontend bundle on the server.
-# Safe to re-run on every release. Does not start processes and does not apply migrations.
+# Verify the pre-provisioned server environment for an offline deployment.
+# This script never installs packages and never runs uv, npm, or a frontend build.
+# deploy.ps1 builds frontend/dist on the workstation and uploads it with the backend
+# sources. The server only needs an existing backend/.venv and Node.js for the static
+# file server.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKEND="$ROOT/backend"
 FRONTEND="$ROOT/frontend"
+
+# shellcheck source=lib.sh
+source "$ROOT/scripts/server/lib.sh"
 
 log() { printf '[setup] %s\n' "$*"; }
 fail() {
@@ -13,47 +19,46 @@ fail() {
     exit 1
 }
 
-command -v uv >/dev/null 2>&1 || fail "uv is not installed or not on PATH."
-command -v node >/dev/null 2>&1 || fail "Node.js is not installed or not on PATH."
-command -v npm >/dev/null 2>&1 || fail "npm is not installed or not on PATH."
+log "Verifying pre-provisioned backend virtual environment"
+[[ -x "$BACKEND/.venv/bin/python" ]] || fail "Missing $BACKEND/.venv/bin/python. Provision backend/.venv on the server first; this offline deployment does not run uv or download packages."
+for entrypoint in uvicorn alembic orapulse-collector; do
+    [[ -x "$BACKEND/.venv/bin/$entrypoint" ]] || fail "Missing $BACKEND/.venv/bin/$entrypoint. Repair backend/.venv on the server; this offline deployment does not install dependencies."
+done
 
-NODE_VERSION="$(node -p 'process.versions.node')"
-if [[ "$(printf '%s\n%s\n' '22.12.0' "$NODE_VERSION" | sort -V | head -n1)" != '22.12.0' ]]; then
-    fail "Node.js $NODE_VERSION is too old; the OraPulse frontend requires >= 22.12.0."
-fi
-log "Node.js $NODE_VERSION"
-
-[[ -f "$BACKEND/.env" ]] || log "WARNING: $BACKEND/.env is missing; the API and collector cannot start until it is configured."
-
-log "Installing backend dependencies (uv sync --locked --no-dev)"
 (
     cd "$BACKEND"
-    uv sync --locked --no-dev
-)
+    .venv/bin/python - <<'PY'
+import importlib
 
-log "Installing frontend dependencies (npm ci)"
-(
-    cd "$FRONTEND"
-    npm ci --include=dev
-)
+missing = []
+for name in ("fastapi", "uvicorn", "sqlalchemy", "alembic", "orapulse"):
+    try:
+        importlib.import_module(name)
+    except Exception as exc:
+        missing.append(f"{name}: {exc}")
 
-if [[ ! -f "$FRONTEND/.env.production" ]]; then
-    log "WARNING: frontend/.env.production is missing; the bundle will default to http://127.0.0.1:8000."
+if missing:
+    raise SystemExit("Missing or broken backend dependencies:\n  " + "\n  ".join(missing))
+PY
+) || fail "Backend import check failed. Repair backend/.venv on the server; this offline deployment does not download packages."
+
+log "Backend Python: $(cd "$BACKEND" && .venv/bin/python --version 2>&1)"
+[[ -f "$BACKEND/.env" ]] || log "WARNING: $BACKEND/.env is missing; the API and collector cannot start until it is configured."
+
+log "Verifying uploaded frontend build"
+[[ -f "$FRONTEND/dist/index.html" ]] || fail "Missing frontend/dist/index.html. Build the frontend on the workstation and redeploy; the server cannot run npm install/build offline."
+[[ -d "$FRONTEND/dist/assets" ]] || fail "Missing frontend/dist/assets. Build the frontend on the workstation and redeploy."
+asset_count="$(find "$FRONTEND/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) | wc -l)" || asset_count=0
+[[ "$asset_count" -gt 0 ]] || fail "frontend/dist/assets has no built JavaScript/CSS. Build the frontend on the workstation and redeploy."
+
+if ! NODE_BIN="$(orapulse_find_node)"; then
+    fail "Node.js could not be found in PATH, common install locations, or a login shell. Set ORAPULSE_NODE_BIN to the absolute node path; the static frontend server needs node at runtime."
 fi
-
-log "Building frontend (npm run build)"
-(
-    cd "$FRONTEND"
-    npm run build
-)
-
-# The runtime is the dependency-free Node static server, so build-only dev dependencies
-# do not need to stay installed on the host.
-log "Pruning frontend development dependencies"
-(
-    cd "$FRONTEND"
-    npm prune --omit=dev
-)
+NODE_VERSION="$("$NODE_BIN" -p 'process.versions.node')"
+if [[ "$(printf '%s\n%s\n' '22.12.0' "$NODE_VERSION" | sort -V | head -n1)" != '22.12.0' ]]; then
+    fail "Node.js $NODE_VERSION is too old; the OraPulse static frontend server requires >= 22.12.0."
+fi
+log "Node.js $NODE_VERSION ($NODE_BIN)"
 
 chmod +x "$ROOT/scripts/server/"*.sh
-log "Setup complete."
+log "Offline environment verification complete."
